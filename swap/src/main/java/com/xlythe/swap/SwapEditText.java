@@ -26,6 +26,7 @@ import android.view.inputmethod.InputMethodManager;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.annotation.UiThread;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.widget.AppCompatEditText;
@@ -461,6 +462,7 @@ public class SwapEditText extends AppCompatEditText {
     }
 
     /** Returns true if a panel is open. */
+    @UiThread
     public boolean getFragmentVisibility() {
         return mPanelOpen;
     }
@@ -469,10 +471,12 @@ public class SwapEditText extends AppCompatEditText {
      * Returns true if the keyboard is open along the bottom of the window. A floating keyboard,
      * which covers none of it, doesn't count.
      */
+    @UiThread
     public boolean getKeyboardVisibility() {
         return getKeyboardHeight() > 0;
     }
 
+    @UiThread
     public void setOnFragmentHiddenListener(OnFragmentHiddenListener listener) {
         mListener = listener;
     }
@@ -901,17 +905,33 @@ public class SwapEditText extends AppCompatEditText {
             mKeyboardOpen = source.readInt() != 0;
         }
 
+        /**
+         * Reads the state with {@code loader}, so a super state from a class the framework's loader
+         * can't see, such as a subclass's, restores too.
+         */
+        @RequiresApi(24)
+        SavedState(Parcel source, @Nullable ClassLoader loader) {
+            super(source, loader);
+            mKeyboardOpen = source.readInt() != 0;
+        }
+
         @Override
         public void writeToParcel(Parcel out, int flags) {
             super.writeToParcel(out, flags);
             out.writeInt(mKeyboardOpen ? 1 : 0);
         }
 
-        /** Reads the state back from a parcel. */
-        public static final Parcelable.Creator<SavedState> CREATOR = new Parcelable.Creator<SavedState>() {
+        /** Reads the state back from a parcel, with the caller's class loader where there is one. */
+        public static final Parcelable.Creator<SavedState> CREATOR = new Parcelable.ClassLoaderCreator<SavedState>() {
+            @Override
+            public SavedState createFromParcel(Parcel source, @Nullable ClassLoader loader) {
+                // Before API 24, BaseSavedState can't take a class loader.
+                return Build.VERSION.SDK_INT >= 24 ? new SavedState(source, loader) : new SavedState(source);
+            }
+
             @Override
             public SavedState createFromParcel(Parcel source) {
-                return new SavedState(source);
+                return createFromParcel(source, null);
             }
 
             @Override

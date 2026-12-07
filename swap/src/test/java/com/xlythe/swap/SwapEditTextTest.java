@@ -11,6 +11,8 @@ import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
+import android.os.Parcelable;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -19,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.TextView;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowInsetsCompat;
@@ -35,7 +38,9 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowInputMethodManager;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 
 /**
  * The text field sits on the keyboard, on a panel in the keyboard's place, or on the navigation bar,
@@ -231,6 +236,29 @@ public class SwapEditTextTest {
 
         assertTrue(shadowOf(imm(recreated)).isSoftInputVisible());
         controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void theSavedStateComesBackThroughAParcelWithTheGivenClassLoader() {
+        SwapTestActivity activity = start(0);
+        activity.editText.setText("Saved text");
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        Parcelable saved = activity.editText.onSaveInstanceState();
+
+        Parcel parcel = Parcel.obtain();
+        parcel.writeParcelable(saved, 0);
+        parcel.setDataPosition(0);
+        RecordingClassLoader loader = new RecordingClassLoader(SwapEditText.class.getClassLoader());
+        Parcelable read = parcel.readParcelable(loader);
+        parcel.recycle();
+
+        assertTrue(((SwapEditText.SavedState) read).mKeyboardOpen);
+        // The TextView's own state, inside ours, was read with the same loader.
+        assertTrue(loader.loaded.contains(TextView.class.getName() + "$SavedState"));
+        activity.editText.setText("");
+        activity.editText.onRestoreInstanceState(read);
+        assertEquals("Saved text", activity.editText.getText().toString());
     }
 
     @Test
@@ -773,6 +801,22 @@ public class SwapEditTextTest {
         Configuration config = activity.getResources().getConfiguration();
         config.keyboard = Configuration.KEYBOARD_QWERTY;
         config.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO;
+    }
+
+    /** A class loader that remembers which classes it was asked for. */
+    private static class RecordingClassLoader extends ClassLoader {
+        /** The names of the classes asked for, in order. */
+        final List<String> loaded = new ArrayList<>();
+
+        RecordingClassLoader(ClassLoader parent) {
+            super(parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            loaded.add(name);
+            return super.loadClass(name, resolve);
+        }
     }
 
     /** Taps {@code view}, as a finger does, without running what the tap posts. */

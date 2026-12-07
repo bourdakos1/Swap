@@ -15,6 +15,7 @@ import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.InputMethodManager;
@@ -459,6 +460,23 @@ public class SwapEditTextTest {
         show(activity, insets(0));
 
         assertTrue(activity.editText.getFragmentVisibility());
+        assertTrue(activity.editText.getHeight() >= activity.editText.getLineHeight());
+    }
+
+    @Test
+    public void aFocusedFieldSqueezedBeforeTheKeyboardOpensKeepsALineAndTheFocus() {
+        // After a recreation, the field has the focus before the keyboard is back, and the views
+        // above it can leave it no room in the meantime.
+        SwapTestActivity activity = startWithRowAboveField(200);
+        activity.editText.requestFocus();
+        settle();
+
+        View row = ((ViewGroup) activity.editText.getParent()).getChildAt(0);
+        row.getLayoutParams().height = windowHeight(activity);
+        row.requestLayout();
+        settle();
+
+        assertTrue(activity.editText.isFocused());
         assertTrue(activity.editText.getHeight() >= activity.editText.getLineHeight());
     }
 

@@ -8,9 +8,12 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ResultReceiver;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
@@ -395,6 +398,41 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aTapOnTheFieldBeforeAPanelsClickRunsKeepsTheKeyboard() {
+        SwapTestActivity activity = start(0);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+
+        // A finger lifts off a button, whose click waits its turn on the main thread, and then taps
+        // the field, which a busy app handles before that click.
+        new Handler(Looper.getMainLooper()).post(
+                () -> activity.editText.showFragment(new SwapTestActivity.PanelFragment()));
+        tap(activity.editText);
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertNull(activity.getSupportFragmentManager().findFragmentById(R.id.container));
+        assertTrue(activity.editText.isFocused());
+        assertTrue(shadowOf(imm(activity)).isSoftInputVisible());
+        assertEquals(windowHeight(activity) - KEYBOARD, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void aButtonTappedRightAfterTheFieldStillOpensItsPanel() {
+        SwapTestActivity activity = start(0);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+
+        tap(activity.editText);
+        new Handler(Looper.getMainLooper()).post(
+                () -> activity.editText.showFragment(new SwapTestActivity.PanelFragment()));
+        settle();
+
+        assertTrue(activity.editText.getFragmentVisibility());
+        assertFalse(activity.editText.isFocused());
+    }
+
+    @Test
     public void aShortKeyboardGivesAPanelATypicalKeyboardsHeight() {
         // A voice input bar, say, which is too short to hold a panel.
         SwapTestActivity activity = start(0);
@@ -625,6 +663,17 @@ public class SwapEditTextTest {
         Configuration config = activity.getResources().getConfiguration();
         config.keyboard = Configuration.KEYBOARD_QWERTY;
         config.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO;
+    }
+
+    /** Taps {@code view}, as a finger does, without running what the tap posts. */
+    private static void tap(View view) {
+        long down = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, 10, 10, 0);
+        view.dispatchTouchEvent(event);
+        event.recycle();
+        event = MotionEvent.obtain(down, down + 50, MotionEvent.ACTION_UP, 10, 10, 0);
+        view.dispatchTouchEvent(event);
+        event.recycle();
     }
 
     private static void show(SwapTestActivity activity, WindowInsetsCompat insets) {

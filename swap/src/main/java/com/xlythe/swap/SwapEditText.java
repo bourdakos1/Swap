@@ -15,6 +15,7 @@ import android.os.ResultReceiver;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -103,6 +104,14 @@ public class SwapEditText extends AppCompatEditText {
     @Nullable
     private Fragment mPendingPanel;
 
+    /**
+     * True from when the field is tapped until the messages already waiting on the main thread have
+     * run. A button's click is one of those, posted as the finger lifted, while the field takes a
+     * tap at once, so when the app is busy, a tap on a button and then on the field can reach the
+     * field before the button's click runs.
+     */
+    private boolean mTappedSinceQueued;
+
     /** The open panel's height above the navigation bar, or 0 until the window has a size. */
     private int mPanelHeight;
 
@@ -159,6 +168,9 @@ public class SwapEditText extends AppCompatEditText {
             hideKeyboard();
         }
     };
+
+    /** Ends {@link #mTappedSinceQueued}, once what was waiting before the tap has run. */
+    private final Runnable mTapQueued = () -> mTappedSinceQueued = false;
 
     /** Resizes the container after each layout, before the frame is drawn. */
     private final ViewTreeObserver.OnPreDrawListener mPreDrawListener = () -> {
@@ -255,7 +267,20 @@ public class SwapEditText extends AppCompatEditText {
         mBackCallback.remove();
         removeCallbacks(mClosePanelUnderKeyboard);
         removeCallbacks(mClosePanelWithoutKeyboard);
+        removeCallbacks(mTapQueued);
+        mTappedSinceQueued = false;
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_UP && isEnabled()) {
+            mTappedSinceQueued = true;
+            // Posted before the tap is handled, so it runs ahead of a click on the field itself.
+            removeCallbacks(mTapQueued);
+            post(mTapQueued);
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     @Override
@@ -312,10 +337,23 @@ public class SwapEditText extends AppCompatEditText {
         mRestoreKeyboard = saved.mKeyboardOpen;
     }
 
-    /** Opens {@code fragment} in the keyboard's place, at the keyboard's height. */
+    /**
+     * Opens {@code fragment} in the keyboard's place, at the keyboard's height. If the field was
+     * tapped after whatever asked for the panel, as when a quick finger taps a button and then the
+     * field while the app is busy, the keyboard wins: the panel doesn't open, and the listener is
+     * told so.
+     */
     @UiThread
     public void showFragment(Fragment fragment) {
         if (mAttachView == null) return;
+        if (mTappedSinceQueued) {
+            // The field was tapped after whatever asked for this panel, so the keyboard it asked
+            // for wins.
+            if (mListener != null) {
+                mListener.onFragmentHidden();
+            }
+            return;
+        }
 
         mPanelHeight = getPanelHeight(getKeyboardHeight());
         mPanelOpen = true;

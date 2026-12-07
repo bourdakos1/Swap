@@ -70,16 +70,14 @@ public class MainActivity extends AppCompatActivity {
         ((ImageView) view).setColorFilter(getResources().getColor(R.color.colorPrimary), PorterDuff.Mode.SRC_ATOP);
 
         view.setEnabled(false);
-        switch (view.getId()) {
-            case R.id.gallery:
-                mEditText.showFragment(GalleryFragment.newInstance());
-                break;
-            case R.id.camera:
-                mEditText.showFragment(CameraFragment.newInstance());
-                break;
-            case R.id.sticker:
-                mEditText.showFragment(StickerFragment.newInstance());
-                break;
+        // Resource ids aren't constants under AGP 8+, so they can't be switch cases.
+        int id = view.getId();
+        if (id == R.id.gallery) {
+            mEditText.showFragment(GalleryFragment.newInstance());
+        } else if (id == R.id.camera) {
+            mEditText.showFragment(CameraFragment.newInstance());
+        } else if (id == R.id.sticker) {
+            mEditText.showFragment(StickerFragment.newInstance());
         }
     }
 

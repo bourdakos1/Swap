@@ -1,32 +1,39 @@
-apply plugin: 'com.android.library'
-apply plugin: 'maven-publish'
-apply plugin: 'signing'
+plugins {
+    id 'com.android.library'
+    id 'maven-publish'
+    id 'signing'
+    id 'com.gradleup.nmcp'
+}
 
 Properties projectProperties = new Properties()
 projectProperties.load(rootProject.file('gradle.properties').newDataInputStream())
 
 Properties localProperties = new Properties()
-localProperties.load(project.rootProject.file('local.properties').newDataInputStream())
+File localPropertiesFile = project.rootProject.file('local.properties')
+if (localPropertiesFile.exists()) {
+    localProperties.load(localPropertiesFile.newDataInputStream())
+}
 
 android {
-    compileSdkVersion 33
+    compileSdkVersion 37
+    enableKotlin = false
+    namespace = 'com.xlythe.swap'
 
     defaultConfig {
         minSdkVersion 14
-        targetSdkVersion 33
-    }
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-        }
-    }
-    lintOptions {
-        abortOnError false
+        targetSdkVersion 37
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint {
+        abortOnError = true
+        targetSdk 37
+    }
+    testOptions {
+        targetSdk 37
+        unitTests.includeAndroidResources = true
     }
     publishing {
         singleVariant("release") {
@@ -70,20 +77,25 @@ afterEvaluate {
                 }
             }
         }
-        repositories {
-            maven {
-                name = "MavenCentral"
-                url = "https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/"
-                credentials {
-                    username = localProperties.getProperty("bintray.username")
-                    password = localProperties.getProperty("bintray.password")
-                }
-            }
-        }
     }
 }
 
+nmcp {
+    publishAllPublicationsToCentralPortal {
+        username = localProperties.getProperty("bintray.username")
+        password = localProperties.getProperty("bintray.password")
+        publishingType = "AUTOMATIC"
+    }
+}
+
+tasks.named("publish") {
+    dependsOn("nmcpPublishAllPublicationsToCentralPortal")
+}
+
 signing {
+    // Signs what goes to Maven Central. A build without the keys, such as one published to
+    // mavenLocal to try in an app, skips signing.
+    required = localProperties.getProperty("signing.key") != null
     useInMemoryPgpKeys(
             localProperties.getProperty("signing.keyId"),
             localProperties.getProperty("signing.key"),
@@ -94,5 +106,15 @@ signing {
 
 dependencies {
     api fileTree(include: ['*.jar'], dir: 'libs')
-    api 'androidx.appcompat:appcompat:[1.5.0,)'
+    // The range stays open so an app can bring any newer appcompat. Newer releases need a higher
+    // minSdk (1.7 needs 21, 1.8 needs 23), so Gradle prefers 1.6.1, the last for API 14, when
+    // nothing else asks for more. A prefer is the weakest constraint, and a POM can't carry it.
+    api('androidx.appcompat:appcompat') {
+        version {
+            require '[1.5.0,)'
+            prefer '1.6.1'
+        }
+    }
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
 }

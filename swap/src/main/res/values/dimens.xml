@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="keyboard_height">263.3333dp</dimen>
+    <!-- A panel's height before the keyboard has opened on this display in this orientation. A
+         short window takes less: see SwapEditText. -->
+    <dimen name="keyboard_height">260dp</dimen>
 </resources>

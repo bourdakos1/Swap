@@ -94,13 +94,4 @@ public class MainActivity extends AppCompatActivity {
         mCameraAttachments.setEnabled(true);
         mStickerAttachments.setEnabled(true);
     }
-
-    @Override
-    public void onBackPressed() {
-        if (mEditText.getFragmentVisibility()) {
-            mEditText.hideKeyboard();
-        } else {
-            super.onBackPressed();
-        }
-    }
 }

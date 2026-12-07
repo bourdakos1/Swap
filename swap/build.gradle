@@ -34,6 +34,10 @@ android {
     testOptions {
         targetSdk 37
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Robolectric loads a copy of Android for each of the ten SDKs the tests run on.
+            maxHeapSize = '2g'
+        }
     }
     publishing {
         singleVariant("release") {

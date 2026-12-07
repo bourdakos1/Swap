@@ -284,6 +284,19 @@ public class SwapEditText extends AppCompatEditText {
     }
 
     @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        // A keyboard or panel taller than the room above it leaves nothing for a field that its
+        // parent shrinks to make room, as a weighted LinearLayout does. Android takes the focus,
+        // and with it the keyboard, from a field laid out with no height, so the field keeps a
+        // line's height and what's below it runs past the bottom of its parent instead.
+        int line = getLineHeight() + getCompoundPaddingTop() + getCompoundPaddingBottom();
+        if (mAttachView != null && (mPanelOpen || mKeyboardShown) && getMeasuredHeight() < line) {
+            setMeasuredDimension(getMeasuredWidthAndState(), line);
+        }
+    }
+
+    @Override
     public boolean onKeyPreIme(int keyCode, KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
             clearFocus();

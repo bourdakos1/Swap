@@ -19,6 +19,13 @@ public class SwapTestActivity extends FragmentActivity {
     static final String EXTRA_BOTTOM_PADDING = "bottom_padding";
 
     /**
+     * The height, in pixels, of a row above the text field, as a row of suggested replies is. With
+     * it, the field and the container share a composer at the bottom of the layout, and the field
+     * is weighted to shrink when the composer runs out of room.
+     */
+    static final String EXTRA_ROW_ABOVE_FIELD = "row_above_field";
+
+    /**
      * The text field's id, the same each time the activity is created, so the field's state comes
      * back after a recreation as it does for a field inflated from a layout.
      */
@@ -39,10 +46,20 @@ public class SwapTestActivity extends FragmentActivity {
         root.addView(new View(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         editText = new SwapEditText(this);
         editText.setId(EDIT_TEXT_ID);
-        root.addView(editText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         container = new FrameLayout(this);
         container.setId(R.id.container);
-        root.addView(container, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int row = getIntent().getIntExtra(EXTRA_ROW_ABOVE_FIELD, 0);
+        if (row > 0) {
+            LinearLayout composer = new LinearLayout(this);
+            composer.setOrientation(LinearLayout.VERTICAL);
+            composer.addView(new View(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, row));
+            composer.addView(editText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            composer.addView(container, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(composer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            root.addView(editText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(container, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         setContentView(root);
     }
 

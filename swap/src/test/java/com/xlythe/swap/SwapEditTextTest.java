@@ -433,6 +433,36 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aKeyboardTallerThanTheRoomAboveItLeavesTheFieldALineAndTheFocus() {
+        // A row above the field, and a field that its layout shrinks when there isn't room for it.
+        int row = 200;
+        SwapTestActivity activity = startWithRowAboveField(row);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+
+        // A keyboard that leaves less room above it than the row needs, as a tall keyboard in a
+        // short landscape window can.
+        show(activity, insets(windowHeight(activity) - row / 2));
+
+        assertTrue(activity.editText.isFocused());
+        assertTrue(activity.editText.getHeight() >= activity.editText.getLineHeight());
+    }
+
+    @Test
+    public void aPanelTallerThanTheRoomAboveItLeavesTheFieldALine() {
+        // A panel of at most three fifths of the window leaves less room than this row needs.
+        int row = 400;
+        SwapTestActivity activity = startWithRowAboveField(row);
+        show(activity, insets(windowHeight(activity) - 100));
+
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        show(activity, insets(0));
+
+        assertTrue(activity.editText.getFragmentVisibility());
+        assertTrue(activity.editText.getHeight() >= activity.editText.getLineHeight());
+    }
+
+    @Test
     public void aShortKeyboardGivesAPanelATypicalKeyboardsHeight() {
         // A voice input bar, say, which is too short to hold a panel.
         SwapTestActivity activity = start(0);
@@ -656,6 +686,16 @@ public class SwapEditTextTest {
                 Robolectric.buildActivity(SwapTestActivity.class, intent).setup().windowFocusChanged(true);
         settle();
         return controller;
+    }
+
+    /** Starts the activity with a row of {@code row} pixels above a field that shrinks to fit. */
+    private static SwapTestActivity startWithRowAboveField(int row) {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), SwapTestActivity.class)
+                .putExtra(SwapTestActivity.EXTRA_ROW_ABOVE_FIELD, row);
+        SwapTestActivity activity =
+                Robolectric.buildActivity(SwapTestActivity.class, intent).setup().windowFocusChanged(true).get();
+        settle();
+        return activity;
     }
 
     /** Attaches an open hardware keyboard, which Robolectric's qualifiers can't describe. */

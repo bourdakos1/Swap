@@ -157,6 +157,15 @@ public class SwapEditText extends AppCompatEditText {
     /** The keyboard's top edge the last time the container was sized. */
     private int mLastKeyboardTop;
 
+    /** The keyboard's height above the navigation bar the last time the container was sized. */
+    private int mLastKeyboardHeight;
+
+    /**
+     * The keyboard's height above the navigation bar that the container held when the running
+     * keyboard animations began.
+     */
+    private int mKeyboardHeightBeforeAnimation;
+
     /** Told when the panel closes, and when the keyboard is asked for. */
     @Nullable
     private OnFragmentHiddenListener mListener;
@@ -566,6 +575,14 @@ public class SwapEditText extends AppCompatEditText {
         int bottom = getContainerBottom(container, root, rootHeight);
         int idle = rootHeight - getNavigationBarHeight(insets);
         int keyboardTop = getKeyboardTop(insets, rootHeight, idle);
+        if (mKeyboardAnimations > 0 && mKeyboardHeightBeforeAnimation > 0
+                && mKeyboardHeightBeforeAnimation == getKeyboardHeight()) {
+            // The keyboard is animating to where the container already holds room for it. After a
+            // recreation, Android reports the keyboard open and then slides it in from nothing, and
+            // following that would drop the views above to the bottom and lift them again.
+            keyboardTop = idle - mKeyboardHeightBeforeAnimation;
+        }
+        mLastKeyboardHeight = idle - keyboardTop;
 
         if (rootHeight != mLastWindowHeight || keyboardTop != mLastKeyboardTop) {
             if (mPanelOpen && mLastWindowHeight != 0 && rootHeight != mLastWindowHeight) {
@@ -812,6 +829,7 @@ public class SwapEditText extends AppCompatEditText {
                     // a panel would close under a keyboard that hasn't arrived, and the views above
                     // would drop to the bottom and then ride up with it.
                     mAnimatingInsets = getSettledInsets();
+                    mKeyboardHeightBeforeAnimation = mLastKeyboardHeight;
                 }
             }
         }

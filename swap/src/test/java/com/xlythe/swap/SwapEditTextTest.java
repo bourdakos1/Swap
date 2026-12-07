@@ -463,6 +463,58 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aKeyboardReportedOpenAndThenAnimatedInFromNothingMovesTheFieldOnce() {
+        SwapTestActivity activity = start(0);
+        activity.editText.requestFocus();
+        int held = windowHeight(activity) - KEYBOARD;
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+
+        // After a recreation, the keyboard is reported open before it's drawn...
+        show(activity, insets(KEYBOARD));
+        assertEquals(held, bottomOf(activity.editText));
+
+        // ...and then slides in from nothing.
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(0).toWindowInsets(), Collections.singletonList(animation));
+        settle();
+        assertEquals(held, bottomOf(activity.editText));
+
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(NAVIGATION_BAR + 100).toWindowInsets(), Collections.singletonList(animation));
+        settle();
+        assertEquals(held, bottomOf(activity.editText));
+
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+        assertEquals(held, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void aKeyboardThatShrinksWhileOpenIsFollowedDown() {
+        SwapTestActivity activity = start(0);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        show(activity, insets(KEYBOARD - 100));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(KEYBOARD - 50).toWindowInsets(), Collections.singletonList(animation));
+        settle();
+
+        // Partway down, the field is partway down with it.
+        assertEquals(windowHeight(activity) - KEYBOARD + 50, bottomOf(activity.editText));
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+        assertEquals(windowHeight(activity) - KEYBOARD + 100, bottomOf(activity.editText));
+    }
+
+    @Test
     public void aShortKeyboardGivesAPanelATypicalKeyboardsHeight() {
         // A voice input bar, say, which is too short to hold a panel.
         SwapTestActivity activity = start(0);

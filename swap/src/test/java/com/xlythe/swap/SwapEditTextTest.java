@@ -6,8 +6,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +21,7 @@ import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -62,8 +67,9 @@ public class SwapEditTextTest {
 
     @Before
     public void setUp() {
-        // Keyboard heights are remembered by window size for the whole process.
-        SwapEditText.forgetKeyboardHeights();
+        // Each test starts as a new process on a device where the keyboard hasn't opened yet.
+        KeyboardHeights.forget();
+        preferences().edit().clear().apply();
     }
 
     @Test
@@ -1070,6 +1076,97 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aNewProcessOpensItsFirstPanelAtTheRememberedHeight() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        show(controller.get(), insets(KEYBOARD));
+        show(controller.get(), insets(0));
+        controller.pause().stop().destroy();
+        // A new process has nothing of this one's but what it saved.
+        KeyboardHeights.forget();
+
+        SwapTestActivity activity = start(0);
+        show(activity, insets(0));
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settle();
+
+        // The keyboard's height, not a typical keyboard's.
+        assertEquals(windowHeight(activity) - KEYBOARD, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void aKeyboardHeightIsSavedOnceTheKeyboardComesToRestNotOnEveryFrame() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(0));
+        SharedPreferences preferences = preferences();
+        String key = KeyboardHeights.key(displaySize());
+        List<Integer> saved = new ArrayList<>();
+        SharedPreferences.OnSharedPreferenceChangeListener listener =
+                (changed, changedKey) -> saved.add(changed.getInt(changedKey, 0));
+        preferences.registerOnSharedPreferenceChangeListener(listener);
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+
+        activity.editText.requestFocus();
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        show(activity, insets(KEYBOARD));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        for (int inset = NAVIGATION_BAR + 50; inset < KEYBOARD; inset += 50) {
+            container.dispatchWindowInsetsAnimationProgress(
+                    insets(inset).toWindowInsets(), Collections.singletonList(animation));
+            settle();
+        }
+        // Nothing is saved while the keyboard moves.
+        assertTrue(saved.isEmpty());
+
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+        assertEquals(Collections.singletonList(KEYBOARD - NAVIGATION_BAR), saved);
+
+        // The saved height changes behind the field's back, so a later frame that saved it again
+        // would show.
+        preferences.edit().putInt(key, MIN_PANEL).apply();
+        saved.clear();
+        show(activity, insets(KEYBOARD));
+        activity.editText.setText("More text");
+        settle();
+        preferences.unregisterOnSharedPreferenceChangeListener(listener);
+        assertTrue(saved.isEmpty());
+    }
+
+    @Test
+    public void aSavedHeightOutsideAPanelsLimitsIsIgnored() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(0));
+        // Taller than three fifths of the window, as a height saved under other limits may be.
+        preferences().edit()
+                .putInt(KeyboardHeights.key(displaySize()), windowHeight(activity) * 3 / 4).apply();
+
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settle();
+
+        // A typical keyboard's height, not three fifths of the window.
+        int typical = activity.getResources().getDimensionPixelSize(R.dimen.keyboard_height);
+        assertEquals(windowHeight(activity) - NAVIGATION_BAR - typical, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void onlySavedHeightsWithinAPanelsLimitsAreRemembered() {
+        SwapTestActivity activity = start(0);
+        Point display = new Point(1000, 2000);
+        String key = KeyboardHeights.key(display);
+
+        // The least height is 200 and the greatest 600.
+        preferences().edit().putInt(key, 199).apply();
+        assertEquals(0, KeyboardHeights.get(activity.editText, display, 200, 600));
+        preferences().edit().putInt(key, 200).apply();
+        assertEquals(200, KeyboardHeights.get(activity.editText, display, 200, 600));
+        preferences().edit().putInt(key, 600).apply();
+        assertEquals(600, KeyboardHeights.get(activity.editText, display, 200, 600));
+        preferences().edit().putInt(key, 601).apply();
+        assertEquals(0, KeyboardHeights.get(activity.editText, display, 200, 600));
+    }
+
+    @Test
     public void theContainerKeepsItsStartAndEndPaddingInEitherDirection() {
         SwapTestActivity activity = start(0);
         activity.container.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -1153,6 +1250,18 @@ public class SwapEditTextTest {
                 Robolectric.buildActivity(SwapTestActivity.class, intent).setup().windowFocusChanged(true).get();
         settle();
         return activity;
+    }
+
+    /** Returns the preferences file the library saves keyboard heights in. */
+    private static SharedPreferences preferences() {
+        return RuntimeEnvironment.getApplication()
+                .getSharedPreferences(KeyboardHeights.PREFERENCES, Context.MODE_PRIVATE);
+    }
+
+    /** Returns the display's size, which the saved keyboard heights are keyed by. */
+    private static Point displaySize() {
+        DisplayMetrics metrics = Resources.getSystem().getDisplayMetrics();
+        return new Point(metrics.widthPixels, metrics.heightPixels);
     }
 
     /** Attaches an open hardware keyboard, which Robolectric's qualifiers can't describe. */

@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Looper;
 import android.view.View;
@@ -33,8 +34,11 @@ public class SwapEditTextBeforeAndroid11Test {
 
     @Before
     public void setUp() {
-        // Keyboard heights are remembered by display size for the whole process.
-        SwapEditText.forgetKeyboardHeights();
+        // Each test starts as a new process on a device where the keyboard hasn't opened yet.
+        KeyboardHeights.forget();
+        RuntimeEnvironment.getApplication()
+                .getSharedPreferences(KeyboardHeights.PREFERENCES, Context.MODE_PRIVATE)
+                .edit().clear().apply();
     }
 
     @Test

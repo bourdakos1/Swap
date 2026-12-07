@@ -96,6 +96,13 @@ public class SwapEditText extends AppCompatEditText {
     /** True while a panel's fragment is in the container. */
     private boolean mPanelOpen;
 
+    /**
+     * The fragment last opened in the panel, from when it's asked for until the transaction that
+     * adds it has run, or null. Until then the container doesn't have it.
+     */
+    @Nullable
+    private Fragment mPendingPanel;
+
     /** The open panel's height above the navigation bar, or 0 until the window has a size. */
     private int mPanelHeight;
 
@@ -316,8 +323,14 @@ public class SwapEditText extends AppCompatEditText {
         stopWaitingForKeyboard();
         clearFocus();
 
+        mPendingPanel = fragment;
         mContext.getSupportFragmentManager().beginTransaction()
                 .replace(mAttachView.getId(), fragment)
+                .runOnCommit(() -> {
+                    if (mPendingPanel == fragment) {
+                        mPendingPanel = null;
+                    }
+                })
                 .commitAllowingStateLoss();
         update();
     }
@@ -356,9 +369,13 @@ public class SwapEditText extends AppCompatEditText {
         stopWaitingForKeyboard();
         if (mAttachView != null) {
             FragmentManager fragments = mContext.getSupportFragmentManager();
-            Fragment activeFragment = fragments.findFragmentById(mAttachView.getId());
-            if (activeFragment != null) {
-                fragments.beginTransaction().remove(activeFragment).commitAllowingStateLoss();
+            // A panel asked for a moment ago may not be in the container yet. The transaction adding
+            // it runs before this one, which removes it then.
+            Fragment panel = mPendingPanel != null
+                    ? mPendingPanel : fragments.findFragmentById(mAttachView.getId());
+            mPendingPanel = null;
+            if (panel != null) {
+                fragments.beginTransaction().remove(panel).commitAllowingStateLoss();
             }
         }
         mPanelOpen = false;

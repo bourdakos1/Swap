@@ -378,6 +378,23 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aPanelClosedBeforeItsFragmentIsAddedLeavesNothingBehind() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(KEYBOARD));
+
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        // The field is tapped before the transaction adding the panel's fragment runs, with the
+        // keyboard still up, and the next frame closes the panel under it.
+        activity.editText.requestFocus();
+        activity.editText.getViewTreeObserver().dispatchOnPreDraw();
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertNull(activity.getSupportFragmentManager().findFragmentById(R.id.container));
+        assertTrue(activity.editText.isFocused());
+    }
+
+    @Test
     public void aShortKeyboardGivesAPanelATypicalKeyboardsHeight() {
         // A voice input bar, say, which is too short to hold a panel.
         SwapTestActivity activity = start(0);

@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.ResultReceiver;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
@@ -130,6 +131,10 @@ public class SwapEditText extends AppCompatEditText {
     @Nullable
     private WindowInsetsCompat mTestInsets;
 
+    /** A visible frame that stands in for the window's, for tests. */
+    @Nullable
+    private Rect mTestFrame;
+
     /** Frames laid out again in a row to resize the container. See {@link #MAX_ADJUSTMENTS}. */
     private int mAdjustments;
 
@@ -152,8 +157,39 @@ public class SwapEditText extends AppCompatEditText {
     /** True if the keyboard was open before the activity was recreated, until it's asked for again. */
     private boolean mRestoreKeyboard;
 
+    /**
+     * True from when the field's state is restored after its activity is recreated until its window
+     * first has the focus.
+     */
+    private boolean mRecreated;
+
+    /**
+     * True if the keyboard was open before the activity was recreated, until it's back or isn't
+     * coming. Until then the container keeps the keyboard's place, since what the window hears about
+     * the keyboard meanwhile doesn't say where it will be. See {@link #update}.
+     */
+    private boolean mKeyboardReturning;
+
+    /**
+     * The height the container keeps for the keyboard while it's coming back above the navigation
+     * bar, or 0 until the window has a size.
+     */
+    private int mReturningKeyboardHeight;
+
     /** The window's height the last time the container was sized. */
     private int mLastWindowHeight;
+
+    /** The width of the window's visible frame the last time the field followed it, or 0. */
+    private int mLastFrameWidth;
+
+    /** The root view's width the last time the field followed the window's frame. */
+    private int mLastRootWidth;
+
+    /**
+     * When the window's frame was first seen to have changed width while the views in it hadn't, in
+     * uptime milliseconds, or 0 if it hasn't. See {@link #isFrameAheadOfViews}.
+     */
+    private long mFrameChangedAt;
 
     /** The keyboard's top edge the last time the container was sized. */
     private int mLastKeyboardTop;
@@ -213,6 +249,23 @@ public class SwapEditText extends AppCompatEditText {
             hideFragment();
         }
     };
+
+    /**
+     * Stops keeping the keyboard's place after the activity was recreated, unless a keyboard
+     * animation is running, whose end does that instead. A keyboard that hasn't started to open by
+     * then isn't coming, as with a hardware keyboard.
+     */
+    private final Runnable mStopKeyboardReturning = () -> {
+        if (mKeyboardAnimations == 0) {
+            stopKeyboardReturning();
+        }
+    };
+
+    /**
+     * Sizes the container for the window's frame, after a wait in which the views didn't catch up
+     * with it. See {@link #isFrameAheadOfViews}.
+     */
+    private final Runnable mUpdate = this::update;
 
     public SwapEditText(Context context) {
         super(context);
@@ -278,6 +331,8 @@ public class SwapEditText extends AppCompatEditText {
         removeCallbacks(mClosePanelUnderKeyboard);
         removeCallbacks(mClosePanelWithoutKeyboard);
         removeCallbacks(mTapQueued);
+        removeCallbacks(mStopKeyboardReturning);
+        removeCallbacks(mUpdate);
         mTappedSinceQueued = false;
         super.onDetachedFromWindow();
     }
@@ -323,12 +378,23 @@ public class SwapEditText extends AppCompatEditText {
             showKeyboard();
         } else {
             stopWaitingForKeyboard();
+            stopKeyboardReturning();
         }
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus) {
+            mRecreated = false;
+        }
+        if (hasWindowFocus && mKeyboardReturning) {
+            if (isFocused()) {
+                waitForReturningKeyboard();
+            } else {
+                stopKeyboardReturning();
+            }
+        }
         if (hasWindowFocus && mRestoreKeyboard) {
             mRestoreKeyboard = false;
             // Android ignores a request for the keyboard made before the window has the focus, as the
@@ -338,6 +404,11 @@ public class SwapEditText extends AppCompatEditText {
             post(() -> {
                 if (isFocused() && !mPanelOpen) {
                     showKeyboard();
+                    if (mKeyboardReturning) {
+                        // The wait for the keyboard counts from the request, which a busy main
+                        // thread may run well after the window has the focus.
+                        waitForReturningKeyboard();
+                    }
                 }
             });
         }
@@ -346,7 +417,8 @@ public class SwapEditText extends AppCompatEditText {
     @Override
     public Parcelable onSaveInstanceState() {
         SavedState state = new SavedState(super.onSaveInstanceState());
-        state.mKeyboardOpen = isFocused() && !mPanelOpen && mKeyboardShown;
+        // A keyboard still coming back from the last recreation counts as open.
+        state.mKeyboardOpen = isFocused() && !mPanelOpen && (mKeyboardShown || mKeyboardReturning);
         return state;
     }
 
@@ -359,6 +431,9 @@ public class SwapEditText extends AppCompatEditText {
         SavedState saved = (SavedState) state;
         super.onRestoreInstanceState(saved.getSuperState());
         mRestoreKeyboard = saved.mKeyboardOpen;
+        mKeyboardReturning = saved.mKeyboardOpen;
+        mReturningKeyboardHeight = 0;
+        mRecreated = true;
     }
 
     /**
@@ -518,6 +593,13 @@ public class SwapEditText extends AppCompatEditText {
         update();
     }
 
+    /** Uses {@code frame} in place of the window's visible frame, or the window's again if null. */
+    @VisibleForTesting
+    void setWindowFrameForTest(@Nullable Rect frame) {
+        mTestFrame = frame;
+        update();
+    }
+
     /**
      * Takes the keyboard's answer to {@link #showKeyboard}, one of {@link InputMethodManager}'s
      * {@code RESULT_} codes.
@@ -537,6 +619,21 @@ public class SwapEditText extends AppCompatEditText {
     private void waitForKeyboard() {
         removeCallbacks(mClosePanelWithoutKeyboard);
         postDelayed(mClosePanelWithoutKeyboard, KEYBOARD_WAIT_MS);
+    }
+
+    /** Starts, or starts over, the wait for the keyboard to start coming back after a recreation. */
+    private void waitForReturningKeyboard() {
+        removeCallbacks(mStopKeyboardReturning);
+        postDelayed(mStopKeyboardReturning, KEYBOARD_WAIT_MS);
+    }
+
+    /** Stops keeping the keyboard's place after a recreation, and lets the container follow it. */
+    private void stopKeyboardReturning() {
+        removeCallbacks(mStopKeyboardReturning);
+        if (mKeyboardReturning) {
+            mKeyboardReturning = false;
+            update();
+        }
     }
 
     private void stopWaitingForKeyboard() {
@@ -575,6 +672,7 @@ public class SwapEditText extends AppCompatEditText {
         View root = getRootView();
         int rootHeight = root.getHeight();
         if (rootHeight == 0) return false;
+        if (isFrameAheadOfViews(root)) return false;
 
         WindowInsetsCompat insets = getWindowInsets();
         int bottom = getContainerBottom(container, root, rootHeight);
@@ -590,13 +688,19 @@ public class SwapEditText extends AppCompatEditText {
         mLastKeyboardHeight = idle - keyboardTop;
 
         if (rootHeight != mLastWindowHeight || keyboardTop != mLastKeyboardTop) {
-            if (mPanelOpen && mLastWindowHeight != 0 && rootHeight != mLastWindowHeight) {
-                // The window was resized, as a split screen is, so an open panel's height is chosen
-                // again for its new size.
+            if (mLastWindowHeight != 0 && rootHeight != mLastWindowHeight) {
+                // The window was resized, as a split screen is, so an open panel's height, or the
+                // height kept for a keyboard coming back, is chosen again for its new size.
                 mPanelHeight = 0;
+                mReturningKeyboardHeight = 0;
             }
             mLastWindowHeight = rootHeight;
             mLastKeyboardTop = keyboardTop;
+            if (mKeyboardReturning && hasWindowFocus()) {
+                // The keyboard is still on the move, perhaps closing before it opens again on a
+                // slow device, so it gets as long again to start opening.
+                waitForReturningKeyboard();
+            }
             if (mWaitingForKeyboard && Build.VERSION.SDK_INT < 30) {
                 // Something moved, perhaps a keyboard that's slow to start, so the wait starts over.
                 waitForKeyboard();
@@ -606,8 +710,10 @@ public class SwapEditText extends AppCompatEditText {
         if (keyboardTop < idle && mKeyboardAnimations == 0) {
             // The keyboard is open, and not partway through opening or closing.
             int keyboard = idle - keyboardTop;
-            if (keyboard >= dp(MIN_PANEL_HEIGHT_DP)) {
-                // A shorter keyboard says nothing about the room a panel needs.
+            if (keyboard >= dp(MIN_PANEL_HEIGHT_DP) && hasWindowFocus()) {
+                // A shorter keyboard says nothing about the room a panel needs. A window without the
+                // focus doesn't have the keyboard, and may be told of one left from before the
+                // activity was recreated.
                 sKeyboardHeights.put(getDisplaySize(), keyboard);
             }
             if (mPanelOpen && mWaitingForKeyboard) {
@@ -632,6 +738,36 @@ public class SwapEditText extends AppCompatEditText {
             mPanelHeight = getPanelHeight(0);
         }
         int target = mPanelOpen ? Math.min(idle - mPanelHeight, keyboardTop) : keyboardTop;
+        if (mRecreated && !mKeyboardReturning && !mPanelOpen && isFocused() && !hasWindowFocus()
+                && keyboardTop < idle) {
+            // Android hides the keyboard as a rotation starts, sometimes before the field saves its
+            // state, and then brings it back for the new window, which it tells of the keyboard
+            // before giving it the focus. So the keyboard is coming back after all.
+            mKeyboardReturning = true;
+            mRestoreKeyboard = true;
+        }
+        if (mKeyboardReturning) {
+            // After a recreation, the new window is told of the keyboard where it was in the old
+            // one, even in the other orientation, until a moment after it has the focus. Then the
+            // keyboard closes and slides in again. The container keeps the keyboard's place through
+            // all of that.
+            if (mReturningKeyboardHeight == 0) {
+                mReturningKeyboardHeight = getPanelHeight(0);
+            }
+            int held = idle - mReturningKeyboardHeight;
+            if (hasWindowFocus() && mKeyboardAnimations > 0) {
+                // A keyboard taller than the place kept for it gets room as it slides in.
+                target = Math.min(held, target);
+            } else if (hasWindowFocus() && keyboardTop < idle
+                    && mTestInsets == null && Build.VERSION.SDK_INT < 30) {
+                // Older versions report the keyboard where it will be as it starts to slide in, and
+                // don't close it first.
+                mKeyboardReturning = false;
+                removeCallbacks(mStopKeyboardReturning);
+            } else {
+                target = held;
+            }
+        }
         int height = spacerHeight(bottom, target);
         // The part of the container behind the navigation bar, which a panel keeps clear of.
         int behindBars = Math.max(0, bottom - idle);
@@ -644,6 +780,42 @@ public class SwapEditText extends AppCompatEditText {
         setBottomPadding(container, behindBars);
         container.requestLayout();
         return true;
+    }
+
+    /**
+     * Returns true if the window's frame has changed width but the views in it haven't yet. When the
+     * display turns or folds, the window is told of its frame and the keyboard on the new display
+     * before its views are laid out for it, or before its activity is recreated for it. Following
+     * that would move the views for nothing, save the keyboard as closed, and remember its height
+     * for the wrong display, so nothing changes until the views catch up. Views that keep their
+     * width, as a fixed-size window's may, catch up after a moment.
+     */
+    private boolean isFrameAheadOfViews(View root) {
+        int frameWidth = getWindowFrame().width();
+        int rootWidth = root.getWidth();
+        if (mLastFrameWidth != 0 && frameWidth != mLastFrameWidth && rootWidth == mLastRootWidth) {
+            long now = SystemClock.uptimeMillis();
+            if (mFrameChangedAt == 0) {
+                mFrameChangedAt = now;
+                postDelayed(mUpdate, KEYBOARD_WAIT_MS);
+            }
+            if (now - mFrameChangedAt < KEYBOARD_WAIT_MS) return true;
+        }
+        mFrameChangedAt = 0;
+        mLastFrameWidth = frameWidth;
+        mLastRootWidth = rootWidth;
+        return false;
+    }
+
+    /** Returns the window's visible frame on the screen. */
+    private Rect getWindowFrame() {
+        Rect frame = new Rect();
+        if (mTestFrame != null) {
+            frame.set(mTestFrame);
+        } else {
+            getRootView().getWindowVisibleDisplayFrame(frame);
+        }
+        return frame;
     }
 
     /**
@@ -810,8 +982,7 @@ public class SwapEditText extends AppCompatEditText {
         // Before Android 11, a window gets the keyboard's insets only if it's resized for the
         // keyboard. A panned window's visible frame still ends at the keyboard.
         View root = getRootView();
-        Rect frame = new Rect();
-        root.getWindowVisibleDisplayFrame(frame);
+        Rect frame = getWindowFrame();
         int[] location = new int[2];
         root.getLocationOnScreen(location);
         int screenY = location[1];
@@ -854,6 +1025,15 @@ public class SwapEditText extends AppCompatEditText {
         public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
             if (isKeyboard(animation) && mKeyboardAnimations > 0 && --mKeyboardAnimations == 0) {
                 mAnimatingInsets = null;
+                if (mKeyboardReturning && hasWindowFocus()) {
+                    if (getKeyboardHeight() > 0) {
+                        stopKeyboardReturning();
+                    } else {
+                        // The keyboard closed, as it may before it opens again, so it gets as long
+                        // again to start opening.
+                        waitForReturningKeyboard();
+                    }
+                }
                 update();
             }
         }

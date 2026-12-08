@@ -8,6 +8,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -279,6 +281,237 @@ public class SwapEditTextTest {
 
         assertFalse(shadowOf(imm(recreated)).isSoftInputVisible());
         controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void theKeyboardComingBackAfterARecreationLeavesTheFieldWhereItWas() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        SwapTestActivity activity = recreated.get();
+        int held = windowHeight(activity) - KEYBOARD;
+        // Before the new window has the focus, it's told of the keyboard where it was in the old
+        // window, which may be anywhere in this one, then of none, then of the keyboard again.
+        for (int keyboard : new int[] {windowHeight(activity) * 3 / 4, 0, KEYBOARD}) {
+            show(activity, insets(keyboard));
+            assertEquals(held, bottomOf(activity.editText));
+        }
+
+        // It's still told of the old keyboard for a moment after it has the focus. Then the
+        // keyboard closes and slides in again.
+        recreated.windowFocusChanged(true);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD + 100));
+        settleFor(30);
+        assertEquals(held, bottomOf(activity.editText));
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(30);
+        assertEquals(held, bottomOf(activity.editText));
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        for (int inset = NAVIGATION_BAR; inset < KEYBOARD; inset += 100) {
+            container.dispatchWindowInsetsAnimationProgress(
+                    insets(inset).toWindowInsets(), Collections.singletonList(animation));
+            settleFor(16);
+            assertEquals(held, bottomOf(activity.editText));
+        }
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+
+        assertEquals(held, bottomOf(activity.editText));
+        assertTrue(activity.editText.getKeyboardVisibility());
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void aKeyboardComingBackTallerAfterARecreationPushesTheFieldUpAsItSlidesIn() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        SwapTestActivity activity = recreated.get();
+        show(activity, insets(0));
+        recreated.windowFocusChanged(true);
+        settleFor(30);
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD + 100));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(KEYBOARD - 100).toWindowInsets(), Collections.singletonList(animation));
+        settleFor(16);
+        // Below the place kept for it, the keyboard leaves the field where it was...
+        assertEquals(windowHeight(activity) - KEYBOARD, bottomOf(activity.editText));
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(KEYBOARD + 50).toWindowInsets(), Collections.singletonList(animation));
+        settleFor(16);
+        // ...and above it, pushes it up.
+        assertEquals(windowHeight(activity) - KEYBOARD - 50, bottomOf(activity.editText));
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+
+        assertEquals(windowHeight(activity) - KEYBOARD - 100, bottomOf(activity.editText));
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void aKeyboardThatDoesntComeBackAfterARecreationLetsTheFieldDown() {
+        // As with a hardware keyboard.
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        SwapTestActivity activity = recreated.get();
+        show(activity, insets(0));
+        recreated.windowFocusChanged(true);
+        settleFor(400);
+        assertEquals(windowHeight(activity) - KEYBOARD, bottomOf(activity.editText));
+        settleFor(200);
+
+        assertEquals(windowHeight(activity) - NAVIGATION_BAR, bottomOf(activity.editText));
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void onABusyDeviceAKeyboardStillMovingAfterARecreationIsWaitedFor() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        SwapTestActivity activity = recreated.get();
+        int held = windowHeight(activity) - KEYBOARD;
+        recreated.windowFocusChanged(true);
+        // On a busy device, the new window is told of the old keyboard well after it has the focus,
+        // and of the keyboard closing later still.
+        settleFor(400);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settleFor(300);
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(300);
+        assertEquals(held, bottomOf(activity.editText));
+
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(NAVIGATION_BAR + 100).toWindowInsets(), Collections.singletonList(animation));
+        settleFor(16);
+        assertEquals(held, bottomOf(activity.editText));
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+
+        assertEquals(held, bottomOf(activity.editText));
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void aRecreationWhileTheKeyboardIsComingBackKeepsItComing() {
+        // Two quick rotations, say.
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+        ActivityController<SwapTestActivity> first = recreateWithoutFocus(controller);
+        show(first.get(), insets(0));
+
+        ActivityController<SwapTestActivity> second = recreateWithoutFocus(first);
+        SwapTestActivity activity = second.get();
+        show(activity, insets(0));
+
+        assertEquals(windowHeight(activity) - KEYBOARD, bottomOf(activity.editText));
+        second.pause().stop().destroy();
+    }
+
+    @Test
+    public void aKeyboardHiddenBeforeTheFieldSavedItsStateStillComesBackWithoutMovingTheField() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        controller.get().editText.requestFocus();
+        show(controller.get(), insets(KEYBOARD));
+        // Android hides the keyboard as a rotation starts, sometimes before the field saves its
+        // state...
+        show(controller.get(), insets(0));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        SwapTestActivity activity = recreated.get();
+        int held = windowHeight(activity) - KEYBOARD;
+        // ...and tells the new window of the keyboard before giving it the focus.
+        show(activity, insets(KEYBOARD));
+        assertEquals(held, bottomOf(activity.editText));
+        show(activity, insets(0));
+        assertEquals(held, bottomOf(activity.editText));
+
+        recreated.windowFocusChanged(true);
+        settleFor(30);
+        assertEquals(held, bottomOf(activity.editText));
+        View container = activity.container;
+        WindowInsetsAnimation animation = keyboardAnimation();
+        container.dispatchWindowInsetsAnimationPrepare(animation);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        container.dispatchWindowInsetsAnimationStart(animation, keyboardBounds());
+        container.dispatchWindowInsetsAnimationProgress(
+                insets(NAVIGATION_BAR + 100).toWindowInsets(), Collections.singletonList(animation));
+        settleFor(16);
+        assertEquals(held, bottomOf(activity.editText));
+        container.dispatchWindowInsetsAnimationEnd(animation);
+        settle();
+
+        assertEquals(held, bottomOf(activity.editText));
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    @Config(shadows = ShadowIgnoresUnfocusedWindows.class)
+    public void theKeyboardOpenWhenTheDisplayTurnsOpensAgainThoughTheOldWindowHearsItClose() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        SwapTestActivity activity = controller.get();
+        Rect frame = new Rect(0, 0, 411, 914);
+        activity.editText.setWindowFrameForTest(frame);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        int bottom = bottomOf(activity.editText);
+        // Only a request made after the recreation counts.
+        imm(activity).hideSoftInputFromWindow(activity.editText.getWindowToken(), 0);
+
+        // As the display turns, the old window's frame turns before its views do, and the keyboard
+        // is measured against the turned frame, which leaves it nowhere.
+        activity.editText.setWindowFrameForTest(new Rect(0, 0, frame.height(), frame.width()));
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(30);
+        assertEquals(bottom, bottomOf(activity.editText));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        recreated.windowFocusChanged(true);
+        settle();
+
+        assertTrue(shadowOf(imm(recreated.get())).isSoftInputVisible());
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void aWindowWhoseViewsKeepTheirWidthAsItsFrameTurnsFollowsTheFrameAfterAMoment() {
+        SwapTestActivity activity = start(0);
+        Rect frame = new Rect(0, 0, 411, 914);
+        activity.editText.setWindowFrameForTest(frame);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        int open = bottomOf(activity.editText);
+
+        activity.editText.setWindowFrameForTest(new Rect(0, 0, frame.height(), frame.width()));
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(100);
+        assertEquals(open, bottomOf(activity.editText));
+        settle();
+
+        assertEquals(windowHeight(activity) - NAVIGATION_BAR, bottomOf(activity.editText));
     }
 
     @Test
@@ -784,6 +1017,20 @@ public class SwapEditTextTest {
                 Robolectric.buildActivity(SwapTestActivity.class, intent).setup().windowFocusChanged(true);
         settle();
         return controller;
+    }
+
+    /**
+     * Recreates the activity, as a rotation does, and leaves the new window without the focus until
+     * the test gives it.
+     */
+    private static ActivityController<SwapTestActivity> recreateWithoutFocus(
+            ActivityController<SwapTestActivity> controller) {
+        Bundle state = new Bundle();
+        controller.pause().stop().saveInstanceState(state).destroy();
+        ActivityController<SwapTestActivity> recreated =
+                Robolectric.buildActivity(SwapTestActivity.class, controller.getIntent()).setup(state);
+        settle();
+        return recreated;
     }
 
     /** Starts the activity with a row of {@code row} pixels above a field that shrinks to fit. */

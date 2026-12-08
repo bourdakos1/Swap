@@ -1,5 +1,6 @@
 package com.xlythe.swap;
 
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,6 +10,9 @@ import android.widget.LinearLayout;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A conversation screen: a list, the text field, and the panel's container at the bottom. Its
@@ -37,10 +41,21 @@ public class SwapTestActivity extends FragmentActivity {
     /** The container the panel opens in. */
     View container;
 
+    /** Where the text field's bottom edge was in the window each time it asked to be shown. */
+    final List<Integer> fieldBottomsWhenShown = new ArrayList<>();
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LinearLayout root = new LinearLayout(this);
+        LinearLayout root = new LinearLayout(this) {
+            @Override
+            public boolean requestChildRectangleOnScreen(View child, Rect rectangle, boolean immediate) {
+                int[] location = new int[2];
+                editText.getLocationInWindow(location);
+                fieldBottomsWhenShown.add(location[1] + editText.getHeight());
+                return super.requestChildRectangleOnScreen(child, rectangle, immediate);
+            }
+        };
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, 0, 0, getIntent().getIntExtra(EXTRA_BOTTOM_PADDING, 0));
         root.addView(new View(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));

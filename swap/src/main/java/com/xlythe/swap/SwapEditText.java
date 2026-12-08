@@ -138,6 +138,19 @@ public class SwapEditText extends AppCompatEditText {
     /** Frames laid out again in a row to resize the container. See {@link #MAX_ADJUSTMENTS}. */
     private int mAdjustments;
 
+    /** True from when the container's height changes until a frame has laid it out. */
+    private boolean mContainerResizing;
+
+    /**
+     * The rectangle the field last asked to show on screen while the container was resizing, in the
+     * field's coordinates, or null. It's asked for again once the container is laid out.
+     */
+    @Nullable
+    private Rect mDeferredRectangle;
+
+    /** True if {@link #mDeferredRectangle} was asked to be shown at once rather than scrolled to. */
+    private boolean mDeferredRectangleImmediate;
+
     /** True while {@link #clearFocus} runs, so this field doesn't take the focus straight back. */
     private boolean mClearingFocus;
 
@@ -238,6 +251,8 @@ public class SwapEditText extends AppCompatEditText {
     private final ViewTreeObserver.OnPreDrawListener mPreDrawListener = () -> {
         if (!update()) {
             mAdjustments = 0;
+            mContainerResizing = false;
+            showDeferredRectangle();
             return true;
         }
         // The container's height changed after this frame was laid out, so the frame would show the
@@ -361,7 +376,33 @@ public class SwapEditText extends AppCompatEditText {
         removeCallbacks(mStopKeyboardReturning);
         removeCallbacks(mUpdate);
         mTappedSinceQueued = false;
+        mContainerResizing = false;
+        mDeferredRectangle = null;
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    public boolean requestRectangleOnScreen(Rect rectangle, boolean immediate) {
+        if (mContainerResizing && Build.VERSION.SDK_INT < 30) {
+            // A panned window pans to show the rectangle, as it does for the cursor when the
+            // keyboard opens, often in the frame where the container makes room for the keyboard.
+            // That frame hasn't laid out the container's new height, so the field is still below the
+            // keyboard, and a pan for that place would lift it a second time. Android doesn't take
+            // a pan back while the cursor can be seen, so the rectangle waits for the layout.
+            mDeferredRectangle = new Rect(rectangle);
+            mDeferredRectangleImmediate = immediate;
+            return false;
+        }
+        return super.requestRectangleOnScreen(rectangle, immediate);
+    }
+
+    /** Shows the rectangle the field asked to show while the container was resizing, if any. */
+    @UiThread
+    private void showDeferredRectangle() {
+        Rect rectangle = mDeferredRectangle;
+        if (rectangle == null) return;
+        mDeferredRectangle = null;
+        super.requestRectangleOnScreen(rectangle, mDeferredRectangleImmediate);
     }
 
     @Override
@@ -841,6 +882,7 @@ public class SwapEditText extends AppCompatEditText {
         params.height = height;
         setBottomPadding(container, behindBars);
         container.requestLayout();
+        mContainerResizing = true;
         return true;
     }
 

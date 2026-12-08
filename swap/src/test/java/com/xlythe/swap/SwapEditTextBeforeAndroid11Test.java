@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.view.View;
 
@@ -22,14 +23,18 @@ import org.robolectric.annotation.Config;
 import java.time.Duration;
 
 /**
- * Before Android 11 a floating keyboard doesn't say that it's open, so a panel waits for the
- * keyboard the text field asked for, and closes once nothing has moved for a while.
+ * Before Android 11 the window is panned for the keyboard, and a floating keyboard doesn't say that
+ * it's open, so a panel waits for the keyboard the text field asked for, and closes once nothing
+ * has moved for a while.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(minSdk = 28, maxSdk = 29, qualifiers = "w411dp-h914dp-mdpi")
 public class SwapEditTextBeforeAndroid11Test {
     // A three-button navigation bar's height, at mdpi.
     private static final int NAVIGATION_BAR = 48;
+
+    // A keyboard's height, at mdpi, above the navigation bar.
+    private static final int KEYBOARD = 300;
 
     @Before
     public void setUp() {
@@ -65,14 +70,42 @@ public class SwapEditTextBeforeAndroid11Test {
         assertFalse(activity.editText.getFragmentVisibility());
     }
 
+    @Test
+    public void theFieldIsShownWhereTheContainerPutsIt() {
+        // The window pans to show the cursor, which asks to be shown as the keyboard opens, often
+        // in the frame where the container grows for the keyboard. Shown from where the field was
+        // before the container grew, the field would be lifted once by the container and again by
+        // the pan.
+        SwapTestActivity activity = start();
+        activity.editText.requestFocus();
+        settleFor(1000);
+        activity.fieldBottomsWhenShown.clear();
+
+        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR, NAVIGATION_BAR + KEYBOARD));
+        activity.editText.requestRectangleOnScreen(new Rect(0, 0, 1, activity.editText.getHeight()));
+        settleFor(1000);
+
+        int keyboardTop = windowHeight(activity) - NAVIGATION_BAR - KEYBOARD;
+        assertEquals(keyboardTop, bottomOf(activity.editText));
+        assertFalse(activity.fieldBottomsWhenShown.isEmpty());
+        for (int bottom : activity.fieldBottomsWhenShown) {
+            assertEquals(keyboardTop, bottom);
+        }
+    }
+
     private static SwapTestActivity startWithPanel() {
+        SwapTestActivity activity = start();
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settleFor(1000);
+        return activity;
+    }
+
+    private static SwapTestActivity start() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), SwapTestActivity.class);
         // With the window focused, as it is when someone taps the field.
         SwapTestActivity activity = Robolectric.buildActivity(SwapTestActivity.class, intent)
                 .setup().windowFocusChanged(true).get();
         activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
-        settleFor(1000);
-        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
         settleFor(1000);
         return activity;
     }
@@ -93,8 +126,14 @@ public class SwapEditTextBeforeAndroid11Test {
     }
 
     private static WindowInsetsCompat insets(int navigationBar) {
+        return insets(navigationBar, 0);
+    }
+
+    private static WindowInsetsCompat insets(int navigationBar, int keyboard) {
         return new WindowInsetsCompat.Builder()
                 .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navigationBar))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0)
                 .build();
     }
 }

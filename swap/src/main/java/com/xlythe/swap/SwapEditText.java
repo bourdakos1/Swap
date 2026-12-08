@@ -15,6 +15,7 @@ import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -89,6 +90,16 @@ public class SwapEditText extends AppCompatEditText {
      */
     private static final long KEYBOARD_WAIT_MS = 500;
 
+    /**
+     * Before Android 11, how long before the window hears that it lost the focus the keyboard may
+     * close and still count as closed by the app leaving. Leaving closes the keyboard: on the API 19
+     * emulator SwapEditText saw that close from 160 ms before the focus loss to 1340 ms after it, and
+     * before the state was saved in all of 12 runs. API 21, 23 and 29 didn't see it at all. A close
+     * after the focus loss always counts, and this covers the worst close before it. The cost: a
+     * keyboard the user closed this long before leaving comes back.
+     */
+    private static final long KEYBOARD_CLOSED_BY_LEAVING_MS = 200;
+
     /** The activity whose fragments fill the panel. */
     private FragmentActivity mContext;
 
@@ -138,6 +149,19 @@ public class SwapEditText extends AppCompatEditText {
     /** Frames laid out again in a row to resize the container. See {@link #MAX_ADJUSTMENTS}. */
     private int mAdjustments;
 
+    /** True from when the container's height changes until a frame has laid it out. */
+    private boolean mContainerResizing;
+
+    /**
+     * The rectangle the field last asked to show on screen while the container was resizing, in the
+     * field's coordinates, or null. It's asked for again once the container is laid out.
+     */
+    @Nullable
+    private Rect mDeferredRectangle;
+
+    /** True if {@link #mDeferredRectangle} was asked to be shown at once rather than scrolled to. */
+    private boolean mDeferredRectangleImmediate;
+
     /** True while {@link #clearFocus} runs, so this field doesn't take the focus straight back. */
     private boolean mClearingFocus;
 
@@ -169,6 +193,12 @@ public class SwapEditText extends AppCompatEditText {
 
     /** True if the keyboard was open along the bottom of the window when the field was last drawn. */
     private boolean mKeyboardShown;
+
+    /** When the keyboard was last seen to close, in uptime milliseconds, or 0 if it hasn't been. */
+    private long mKeyboardClosedAt;
+
+    /** When the window lost the focus, in uptime milliseconds, or 0 while it has the focus. */
+    private long mWindowFocusLostAt;
 
     /** True if the keyboard was open before the activity was recreated, until it's asked for again. */
     private boolean mRestoreKeyboard;
@@ -238,6 +268,8 @@ public class SwapEditText extends AppCompatEditText {
     private final ViewTreeObserver.OnPreDrawListener mPreDrawListener = () -> {
         if (!update()) {
             mAdjustments = 0;
+            mContainerResizing = false;
+            showDeferredRectangle();
             return true;
         }
         // The container's height changed after this frame was laid out, so the frame would show the
@@ -361,7 +393,33 @@ public class SwapEditText extends AppCompatEditText {
         removeCallbacks(mStopKeyboardReturning);
         removeCallbacks(mUpdate);
         mTappedSinceQueued = false;
+        mContainerResizing = false;
+        mDeferredRectangle = null;
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    public boolean requestRectangleOnScreen(Rect rectangle, boolean immediate) {
+        if (mContainerResizing && Build.VERSION.SDK_INT < 30) {
+            // A panned window pans to show the rectangle, as it does for the cursor when the
+            // keyboard opens, often in the frame where the container makes room for the keyboard.
+            // That frame hasn't laid out the container's new height, so the field is still below the
+            // keyboard, and a pan for that place would lift it a second time. Android doesn't take
+            // a pan back while the cursor can be seen, so the rectangle waits for the layout.
+            mDeferredRectangle = new Rect(rectangle);
+            mDeferredRectangleImmediate = immediate;
+            return false;
+        }
+        return super.requestRectangleOnScreen(rectangle, immediate);
+    }
+
+    /** Shows the rectangle the field asked to show while the container was resizing, if any. */
+    @UiThread
+    private void showDeferredRectangle() {
+        Rect rectangle = mDeferredRectangle;
+        if (rectangle == null) return;
+        mDeferredRectangle = null;
+        super.requestRectangleOnScreen(rectangle, mDeferredRectangleImmediate);
     }
 
     @Override
@@ -412,6 +470,7 @@ public class SwapEditText extends AppCompatEditText {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        mWindowFocusLostAt = hasWindowFocus ? 0 : SystemClock.uptimeMillis();
         if (hasWindowFocus) {
             mRecreated = false;
         }
@@ -444,8 +503,11 @@ public class SwapEditText extends AppCompatEditText {
     @Override
     public Parcelable onSaveInstanceState() {
         SavedState state = new SavedState(super.onSaveInstanceState());
-        // A keyboard still coming back from the last recreation counts as open.
-        state.mKeyboardOpen = isFocused() && !mPanelOpen && (mKeyboardShown || mKeyboardReturning);
+        // A keyboard still coming back from the last recreation counts as open, and so does one that
+        // closed as the window lost the focus, as it does when the app leaves the screen. That can be
+        // before the activity saves its state.
+        state.mKeyboardOpen = isFocused() && !mPanelOpen
+                && (mKeyboardShown || mKeyboardReturning || isKeyboardClosedByLeaving());
         return state;
     }
 
@@ -714,7 +776,7 @@ public class SwapEditText extends AppCompatEditText {
 
         WindowInsetsCompat insets = getWindowInsets();
         int bottom = getContainerBottom(container, root, rootHeight);
-        int idle = rootHeight - getNavigationBarHeight(insets);
+        int idle = getIdleBottom(insets, rootHeight);
         int keyboardTop = getKeyboardTop(insets, rootHeight, idle);
         if (mKeyboardAnimations > 0 && mKeyboardHeightBeforeAnimation > 0
                 && mKeyboardHeightBeforeAnimation == getKeyboardHeight()) {
@@ -795,6 +857,9 @@ public class SwapEditText extends AppCompatEditText {
             post(mClosePanelUnderKeyboard);
         }
 
+        if (mKeyboardShown && keyboardTop >= idle) {
+            mKeyboardClosedAt = SystemClock.uptimeMillis();
+        }
         mKeyboardShown = keyboardTop < idle;
         if (mPanelOpen && mPanelHeight == 0) {
             mPanelHeight = getPanelHeight(0);
@@ -841,6 +906,7 @@ public class SwapEditText extends AppCompatEditText {
         params.height = height;
         setBottomPadding(container, behindBars);
         container.requestLayout();
+        mContainerResizing = true;
         return true;
     }
 
@@ -966,7 +1032,7 @@ public class SwapEditText extends AppCompatEditText {
         int rootHeight = getRootView().getHeight();
         if (rootHeight == 0) return 0;
         WindowInsetsCompat insets = getSettledInsets();
-        int idle = rootHeight - getNavigationBarHeight(insets);
+        int idle = getIdleBottom(insets, rootHeight);
         return idle - getKeyboardTop(insets, rootHeight, idle);
     }
 
@@ -983,6 +1049,17 @@ public class SwapEditText extends AppCompatEditText {
         return insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())
                 && insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
                         <= getNavigationBarHeight(insets);
+    }
+
+    /**
+     * Returns true if, before Android 11, the window has lost the focus and the keyboard closed as it
+     * did. The keyboard may close a moment before the window hears that it lost the focus, or after.
+     * From Android 11 the keyboard is read from the window's insets, which still show it when the
+     * state is saved, so it's saved as it is.
+     */
+    private boolean isKeyboardClosedByLeaving() {
+        return Build.VERSION.SDK_INT < 30 && mWindowFocusLostAt != 0 && mKeyboardClosedAt != 0
+                && mKeyboardClosedAt >= mWindowFocusLostAt - KEYBOARD_CLOSED_BY_LEAVING_MS;
     }
 
     /** Returns true if the keyboard is open, opening or closing, docked or floating. */
@@ -1033,6 +1110,49 @@ public class SwapEditText extends AppCompatEditText {
     private static int getNavigationBarHeight(@Nullable WindowInsetsCompat insets) {
         if (insets == null) return 0;
         return insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+    }
+
+    /**
+     * Returns where the window's content ends when the keyboard is closed: the root view's height
+     * less the part of it behind a navigation bar along the bottom of the screen.
+     */
+    private int getIdleBottom(@Nullable WindowInsetsCompat insets, int rootHeight) {
+        if (insets != null || Build.VERSION.SDK_INT >= 23) {
+            return rootHeight - getNavigationBarHeight(insets);
+        }
+        // Before Android 6 a window's insets can't be read, but the display's size leaves out a
+        // navigation bar along the bottom of the screen, so any of the window below that is behind
+        // the bar. A bar along a side, or none, leaves the display's full height. Display#getSize is
+        // deprecated from Android 11, in favour of window metrics that don't exist before then.
+        View root = getRootView();
+        Display display = ViewCompat.getDisplay(root);
+        if (display == null) return rootHeight;
+        if (Build.VERSION.SDK_INT >= 16
+                && (root.getWindowSystemUiVisibility() & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0) {
+            return rootHeight;
+        }
+        Point size = new Point();
+        display.getSize(size);
+        int[] location = new int[2];
+        root.getLocationOnScreen(location);
+        int screenY = location[1];
+        root.getLocationInWindow(location);
+        return idleBottom(size.y, screenY, location[1], rootHeight);
+    }
+
+    /**
+     * Returns where the window's content ends above a navigation bar along the bottom of the screen.
+     *
+     * @param barTop      the navigation bar's top edge on the screen, or the screen's bottom edge
+     * @param rootScreenY the root view's top on the screen
+     * @param rootWindowY the root view's top in the window
+     * @param rootHeight  the root view's height
+     */
+    @VisibleForTesting
+    static int idleBottom(int barTop, int rootScreenY, int rootWindowY, int rootHeight) {
+        // A panned window is drawn higher than it's laid out, and both of the root view's locations
+        // include the pan, so their difference is where the window's top is on the screen.
+        return Math.max(0, Math.min(rootHeight, barTop - (rootScreenY - rootWindowY)));
     }
 
     /**

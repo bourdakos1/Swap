@@ -264,6 +264,25 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aKeyboardThatClosesAsTheAppLeavesIsSavedAsItIs() {
+        // The window's insets report the keyboard from Android 11, and they still show it when the
+        // state is saved, so a keyboard they report closed was closed.
+        ActivityController<SwapTestActivity> controller = controller(0);
+        SwapTestActivity activity = controller.get();
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(16);
+        controller.windowFocusChanged(false);
+        settleFor(16);
+
+        assertTrue(activity.editText.isFocused());
+        assertFalse(((SwapEditText.SavedState) activity.editText.onSaveInstanceState()).mKeyboardOpen);
+        controller.pause().stop().destroy();
+    }
+
+    @Test
     @Config(shadows = ShadowIgnoresUnfocusedWindows.class)
     public void theKeyboardClosedWhenTheActivityIsRecreatedStaysClosed() {
         // Closed by the keyboard's own button, say, which leaves the field focused.
@@ -1108,6 +1127,19 @@ public class SwapEditTextTest {
         assertEquals(610, SwapEditText.keyboardTop(660, -247, -297, 1134));
         // With the keyboard closed, the visible frame ends at the navigation bar.
         assertEquals(1134, SwapEditText.keyboardTop(1184, 50, 0, 1134));
+    }
+
+    @Test
+    public void onlyThePartOfTheWindowBelowTheNavigationBarsTopIsBehindIt() {
+        // A 1280 px window drawn behind a navigation bar whose top is 1184 px down the screen.
+        assertEquals(1184, SwapEditText.idleBottom(1184, 0, 0, 1280));
+        // The same window panned up 443 px for the keyboard.
+        assertEquals(1184, SwapEditText.idleBottom(1184, -443, -443, 1280));
+        // A window below the status bar that ends at the bar's top.
+        assertEquals(1134, SwapEditText.idleBottom(1184, 50, 0, 1134));
+        // With the bar along a side of the screen, or no bar, the display's whole height is left.
+        assertEquals(720, SwapEditText.idleBottom(720, 0, 0, 720));
+        assertEquals(1280, SwapEditText.idleBottom(1280, 0, 0, 1280));
     }
 
     @Test

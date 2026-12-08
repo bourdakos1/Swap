@@ -41,7 +41,9 @@ public class SwapEditTextBeforeAndroid11Test {
 
     @Before
     public void setUp() {
-        // Each test starts as a new process on a device where the keyboard hasn't opened yet.
+        // Each test starts as a new process on a device where the keyboard hasn't opened yet. The
+        // preferences file is read and written at once, in place of on the worker thread.
+        KeyboardHeights.setExecutor(Runnable::run);
         KeyboardHeights.forget();
         RuntimeEnvironment.getApplication()
                 .getSharedPreferences(KeyboardHeights.PREFERENCES, Context.MODE_PRIVATE)

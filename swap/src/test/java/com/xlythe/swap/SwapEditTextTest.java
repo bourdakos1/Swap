@@ -67,7 +67,9 @@ public class SwapEditTextTest {
 
     @Before
     public void setUp() {
-        // Each test starts as a new process on a device where the keyboard hasn't opened yet.
+        // Each test starts as a new process on a device where the keyboard hasn't opened yet. The
+        // preferences file is read and written at once, in place of on the worker thread.
+        KeyboardHeights.setExecutor(Runnable::run);
         KeyboardHeights.forget();
         preferences().edit().clear().apply();
     }
@@ -1183,6 +1185,49 @@ public class SwapEditTextTest {
         assertEquals(600, KeyboardHeights.get(activity.editText, display, 200, 600));
         preferences().edit().putInt(key, 601).apply();
         assertEquals(0, KeyboardHeights.get(activity.editText, display, 200, 600));
+    }
+
+    @Test
+    public void aPanelOpenedBeforeTheSavedHeightsHaveLoadedTakesATypicalHeight() {
+        // An earlier process saved the keyboard's height.
+        preferences().edit()
+                .putInt(KeyboardHeights.key(displaySize()), KEYBOARD - NAVIGATION_BAR).apply();
+        List<Runnable> worker = new ArrayList<>();
+        KeyboardHeights.setExecutor(worker::add);
+
+        SwapTestActivity activity = start(0);
+        show(activity, insets(0));
+        // The field only sends for the file as it attaches; the UI thread doesn't open it.
+        assertEquals(1, worker.size());
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settle();
+
+        // A typical keyboard's height, as the file isn't in memory yet.
+        int typical = activity.getResources().getDimensionPixelSize(R.dimen.keyboard_height);
+        assertEquals(windowHeight(activity) - NAVIGATION_BAR - typical, bottomOf(activity.editText));
+
+        // Once the worker has loaded it, the saved height is known.
+        worker.remove(0).run();
+        assertEquals(KEYBOARD - NAVIGATION_BAR, KeyboardHeights.get(activity.editText, displaySize(),
+                MIN_PANEL, windowHeight(activity)));
+    }
+
+    @Test
+    public void aHeightMeasuredBeforeTheFileHasLoadedIsSavedOnTheWorkerAfterTheLoad() {
+        List<Runnable> worker = new ArrayList<>();
+        KeyboardHeights.setExecutor(worker::add);
+        SwapTestActivity activity = start(0);
+        Point display = new Point(1000, 2000);
+
+        KeyboardHeights.put(activity.editText, display, 300);
+
+        // The load, then the save: nothing is written on the UI thread.
+        assertEquals(2, worker.size());
+        assertEquals(0, preferences().getInt(KeyboardHeights.key(display), 0));
+        // This process knows the height already.
+        assertEquals(300, KeyboardHeights.get(activity.editText, display, 200, 600));
+        for (Runnable task : worker) task.run();
+        assertEquals(300, preferences().getInt(KeyboardHeights.key(display), 0));
     }
 
     @Test

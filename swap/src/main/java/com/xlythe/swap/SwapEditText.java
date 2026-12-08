@@ -90,6 +90,16 @@ public class SwapEditText extends AppCompatEditText {
      */
     private static final long KEYBOARD_WAIT_MS = 500;
 
+    /**
+     * Before Android 11, how long before the window hears that it lost the focus the keyboard may
+     * close and still count as closed by the app leaving. Leaving closes the keyboard: on the API 19
+     * emulator SwapEditText saw that close from 160 ms before the focus loss to 1340 ms after it, and
+     * before the state was saved in all of 12 runs. API 21, 23 and 29 didn't see it at all. A close
+     * after the focus loss always counts, and this covers the worst close before it. The cost: a
+     * keyboard the user closed this long before leaving comes back.
+     */
+    private static final long KEYBOARD_CLOSED_BY_LEAVING_MS = 200;
+
     /** The activity whose fragments fill the panel. */
     private FragmentActivity mContext;
 
@@ -183,6 +193,12 @@ public class SwapEditText extends AppCompatEditText {
 
     /** True if the keyboard was open along the bottom of the window when the field was last drawn. */
     private boolean mKeyboardShown;
+
+    /** When the keyboard was last seen to close, in uptime milliseconds, or 0 if it hasn't been. */
+    private long mKeyboardClosedAt;
+
+    /** When the window lost the focus, in uptime milliseconds, or 0 while it has the focus. */
+    private long mWindowFocusLostAt;
 
     /** True if the keyboard was open before the activity was recreated, until it's asked for again. */
     private boolean mRestoreKeyboard;
@@ -454,6 +470,7 @@ public class SwapEditText extends AppCompatEditText {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        mWindowFocusLostAt = hasWindowFocus ? 0 : SystemClock.uptimeMillis();
         if (hasWindowFocus) {
             mRecreated = false;
         }
@@ -486,8 +503,11 @@ public class SwapEditText extends AppCompatEditText {
     @Override
     public Parcelable onSaveInstanceState() {
         SavedState state = new SavedState(super.onSaveInstanceState());
-        // A keyboard still coming back from the last recreation counts as open.
-        state.mKeyboardOpen = isFocused() && !mPanelOpen && (mKeyboardShown || mKeyboardReturning);
+        // A keyboard still coming back from the last recreation counts as open, and so does one that
+        // closed as the window lost the focus, as it does when the app leaves the screen. That can be
+        // before the activity saves its state.
+        state.mKeyboardOpen = isFocused() && !mPanelOpen
+                && (mKeyboardShown || mKeyboardReturning || isKeyboardClosedByLeaving());
         return state;
     }
 
@@ -837,6 +857,9 @@ public class SwapEditText extends AppCompatEditText {
             post(mClosePanelUnderKeyboard);
         }
 
+        if (mKeyboardShown && keyboardTop >= idle) {
+            mKeyboardClosedAt = SystemClock.uptimeMillis();
+        }
         mKeyboardShown = keyboardTop < idle;
         if (mPanelOpen && mPanelHeight == 0) {
             mPanelHeight = getPanelHeight(0);
@@ -1026,6 +1049,17 @@ public class SwapEditText extends AppCompatEditText {
         return insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())
                 && insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
                         <= getNavigationBarHeight(insets);
+    }
+
+    /**
+     * Returns true if, before Android 11, the window has lost the focus and the keyboard closed as it
+     * did. The keyboard may close a moment before the window hears that it lost the focus, or after.
+     * From Android 11 the keyboard is read from the window's insets, which still show it when the
+     * state is saved, so it's saved as it is.
+     */
+    private boolean isKeyboardClosedByLeaving() {
+        return Build.VERSION.SDK_INT < 30 && mWindowFocusLostAt != 0 && mKeyboardClosedAt != 0
+                && mKeyboardClosedAt >= mWindowFocusLostAt - KEYBOARD_CLOSED_BY_LEAVING_MS;
     }
 
     /** Returns true if the keyboard is open, opening or closing, docked or floating. */

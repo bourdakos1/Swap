@@ -264,6 +264,25 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aKeyboardThatClosesAsTheAppLeavesIsSavedAsItIs() {
+        // The window's insets report the keyboard from Android 11, and they still show it when the
+        // state is saved, so a keyboard they report closed was closed.
+        ActivityController<SwapTestActivity> controller = controller(0);
+        SwapTestActivity activity = controller.get();
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(16);
+        controller.windowFocusChanged(false);
+        settleFor(16);
+
+        assertTrue(activity.editText.isFocused());
+        assertFalse(((SwapEditText.SavedState) activity.editText.onSaveInstanceState()).mKeyboardOpen);
+        controller.pause().stop().destroy();
+    }
+
+    @Test
     @Config(shadows = ShadowIgnoresUnfocusedWindows.class)
     public void theKeyboardClosedWhenTheActivityIsRecreatedStaysClosed() {
         // Closed by the keyboard's own button, say, which leaves the field focused.

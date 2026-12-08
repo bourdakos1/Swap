@@ -18,6 +18,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
 import java.time.Duration;
@@ -25,7 +26,8 @@ import java.time.Duration;
 /**
  * Before Android 11 the window is panned for the keyboard, and a floating keyboard doesn't say that
  * it's open, so a panel waits for the keyboard the text field asked for, and closes once nothing
- * has moved for a while.
+ * has moved for a while. As the app leaves the screen, the window can see the keyboard close before
+ * the activity saves its state.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(minSdk = 28, maxSdk = 29, qualifiers = "w411dp-h914dp-mdpi")
@@ -93,6 +95,63 @@ public class SwapEditTextBeforeAndroid11Test {
         }
     }
 
+    @Test
+    public void aKeyboardThatClosesAsTheAppLeavesIsSavedAsOpen() {
+        // The keyboard closes a moment before the window hears that it lost the focus: up to 160 ms
+        // before it on the API 19 emulator.
+        ActivityController<SwapTestActivity> controller = startController();
+        SwapTestActivity activity = controller.get();
+        openKeyboard(activity);
+
+        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
+        settleFor(160);
+        controller.windowFocusChanged(false);
+        settleFor(16);
+
+        assertTrue(saved(activity).mKeyboardOpen);
+    }
+
+    @Test
+    public void aKeyboardThatClosesAfterTheAppLeftIsSavedAsOpen() {
+        ActivityController<SwapTestActivity> controller = startController();
+        SwapTestActivity activity = controller.get();
+        openKeyboard(activity);
+
+        controller.windowFocusChanged(false);
+        settleFor(1340);
+        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
+        settleFor(100);
+
+        assertTrue(saved(activity).mKeyboardOpen);
+    }
+
+    @Test
+    public void aKeyboardClosedBeforeTheAppLeftIsSavedAsClosed() {
+        // Closed by the keyboard's own button, say, which leaves the field focused.
+        ActivityController<SwapTestActivity> controller = startController();
+        SwapTestActivity activity = controller.get();
+        openKeyboard(activity);
+
+        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
+        settleFor(300);
+        controller.windowFocusChanged(false);
+        settleFor(16);
+
+        assertTrue(activity.editText.isFocused());
+        assertFalse(saved(activity).mKeyboardOpen);
+    }
+
+    private static void openKeyboard(SwapTestActivity activity) {
+        activity.editText.requestFocus();
+        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR, NAVIGATION_BAR + KEYBOARD));
+        settleFor(1000);
+        assertTrue(activity.editText.getKeyboardVisibility());
+    }
+
+    private static SwapEditText.SavedState saved(SwapTestActivity activity) {
+        return (SwapEditText.SavedState) activity.editText.onSaveInstanceState();
+    }
+
     private static SwapTestActivity startWithPanel() {
         SwapTestActivity activity = start();
         activity.editText.showFragment(new SwapTestActivity.PanelFragment());
@@ -101,13 +160,17 @@ public class SwapEditTextBeforeAndroid11Test {
     }
 
     private static SwapTestActivity start() {
+        return startController().get();
+    }
+
+    private static ActivityController<SwapTestActivity> startController() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), SwapTestActivity.class);
         // With the window focused, as it is when someone taps the field.
-        SwapTestActivity activity = Robolectric.buildActivity(SwapTestActivity.class, intent)
-                .setup().windowFocusChanged(true).get();
-        activity.editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
+        ActivityController<SwapTestActivity> controller =
+                Robolectric.buildActivity(SwapTestActivity.class, intent).setup().windowFocusChanged(true);
+        controller.get().editText.setWindowInsetsForTest(insets(NAVIGATION_BAR));
         settleFor(1000);
-        return activity;
+        return controller;
     }
 
     /** Runs the layout passes and anything posted for the next {@code millis} milliseconds. */

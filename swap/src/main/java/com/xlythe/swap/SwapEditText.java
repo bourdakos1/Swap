@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.ResultReceiver;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
@@ -130,6 +131,10 @@ public class SwapEditText extends AppCompatEditText {
     @Nullable
     private WindowInsetsCompat mTestInsets;
 
+    /** A visible frame that stands in for the window's, for tests. */
+    @Nullable
+    private Rect mTestFrame;
+
     /** Frames laid out again in a row to resize the container. See {@link #MAX_ADJUSTMENTS}. */
     private int mAdjustments;
 
@@ -173,6 +178,18 @@ public class SwapEditText extends AppCompatEditText {
 
     /** The window's height the last time the container was sized. */
     private int mLastWindowHeight;
+
+    /** The width of the window's visible frame the last time the field followed it, or 0. */
+    private int mLastFrameWidth;
+
+    /** The root view's width the last time the field followed the window's frame. */
+    private int mLastRootWidth;
+
+    /**
+     * When the window's frame was first seen to have changed width while the views in it hadn't, in
+     * uptime milliseconds, or 0 if it hasn't. See {@link #isFrameAheadOfViews}.
+     */
+    private long mFrameChangedAt;
 
     /** The keyboard's top edge the last time the container was sized. */
     private int mLastKeyboardTop;
@@ -244,6 +261,12 @@ public class SwapEditText extends AppCompatEditText {
         }
     };
 
+    /**
+     * Sizes the container for the window's frame, after a wait in which the views didn't catch up
+     * with it. See {@link #isFrameAheadOfViews}.
+     */
+    private final Runnable mUpdate = this::update;
+
     public SwapEditText(Context context) {
         super(context);
         initKeyboard(context);
@@ -309,6 +332,7 @@ public class SwapEditText extends AppCompatEditText {
         removeCallbacks(mClosePanelWithoutKeyboard);
         removeCallbacks(mTapQueued);
         removeCallbacks(mStopKeyboardReturning);
+        removeCallbacks(mUpdate);
         mTappedSinceQueued = false;
         super.onDetachedFromWindow();
     }
@@ -569,6 +593,13 @@ public class SwapEditText extends AppCompatEditText {
         update();
     }
 
+    /** Uses {@code frame} in place of the window's visible frame, or the window's again if null. */
+    @VisibleForTesting
+    void setWindowFrameForTest(@Nullable Rect frame) {
+        mTestFrame = frame;
+        update();
+    }
+
     /**
      * Takes the keyboard's answer to {@link #showKeyboard}, one of {@link InputMethodManager}'s
      * {@code RESULT_} codes.
@@ -641,6 +672,7 @@ public class SwapEditText extends AppCompatEditText {
         View root = getRootView();
         int rootHeight = root.getHeight();
         if (rootHeight == 0) return false;
+        if (isFrameAheadOfViews(root)) return false;
 
         WindowInsetsCompat insets = getWindowInsets();
         int bottom = getContainerBottom(container, root, rootHeight);
@@ -748,6 +780,42 @@ public class SwapEditText extends AppCompatEditText {
         setBottomPadding(container, behindBars);
         container.requestLayout();
         return true;
+    }
+
+    /**
+     * Returns true if the window's frame has changed width but the views in it haven't yet. When the
+     * display turns or folds, the window is told of its frame and the keyboard on the new display
+     * before its views are laid out for it, or before its activity is recreated for it. Following
+     * that would move the views for nothing, save the keyboard as closed, and remember its height
+     * for the wrong display, so nothing changes until the views catch up. Views that keep their
+     * width, as a fixed-size window's may, catch up after a moment.
+     */
+    private boolean isFrameAheadOfViews(View root) {
+        int frameWidth = getWindowFrame().width();
+        int rootWidth = root.getWidth();
+        if (mLastFrameWidth != 0 && frameWidth != mLastFrameWidth && rootWidth == mLastRootWidth) {
+            long now = SystemClock.uptimeMillis();
+            if (mFrameChangedAt == 0) {
+                mFrameChangedAt = now;
+                postDelayed(mUpdate, KEYBOARD_WAIT_MS);
+            }
+            if (now - mFrameChangedAt < KEYBOARD_WAIT_MS) return true;
+        }
+        mFrameChangedAt = 0;
+        mLastFrameWidth = frameWidth;
+        mLastRootWidth = rootWidth;
+        return false;
+    }
+
+    /** Returns the window's visible frame on the screen. */
+    private Rect getWindowFrame() {
+        Rect frame = new Rect();
+        if (mTestFrame != null) {
+            frame.set(mTestFrame);
+        } else {
+            getRootView().getWindowVisibleDisplayFrame(frame);
+        }
+        return frame;
     }
 
     /**
@@ -914,8 +982,7 @@ public class SwapEditText extends AppCompatEditText {
         // Before Android 11, a window gets the keyboard's insets only if it's resized for the
         // keyboard. A panned window's visible frame still ends at the keyboard.
         View root = getRootView();
-        Rect frame = new Rect();
-        root.getWindowVisibleDisplayFrame(frame);
+        Rect frame = getWindowFrame();
         int[] location = new int[2];
         root.getLocationOnScreen(location);
         int screenY = location[1];

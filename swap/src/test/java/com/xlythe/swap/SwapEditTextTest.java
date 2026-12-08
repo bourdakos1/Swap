@@ -8,6 +8,7 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -465,6 +466,52 @@ public class SwapEditTextTest {
 
         assertEquals(held, bottomOf(activity.editText));
         recreated.pause().stop().destroy();
+    }
+
+    @Test
+    @Config(shadows = ShadowIgnoresUnfocusedWindows.class)
+    public void theKeyboardOpenWhenTheDisplayTurnsOpensAgainThoughTheOldWindowHearsItClose() {
+        ActivityController<SwapTestActivity> controller = controller(0);
+        SwapTestActivity activity = controller.get();
+        Rect frame = new Rect(0, 0, 411, 914);
+        activity.editText.setWindowFrameForTest(frame);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        int bottom = bottomOf(activity.editText);
+        // Only a request made after the recreation counts.
+        imm(activity).hideSoftInputFromWindow(activity.editText.getWindowToken(), 0);
+
+        // As the display turns, the old window's frame turns before its views do, and the keyboard
+        // is measured against the turned frame, which leaves it nowhere.
+        activity.editText.setWindowFrameForTest(new Rect(0, 0, frame.height(), frame.width()));
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(30);
+        assertEquals(bottom, bottomOf(activity.editText));
+
+        ActivityController<SwapTestActivity> recreated = recreateWithoutFocus(controller);
+        recreated.windowFocusChanged(true);
+        settle();
+
+        assertTrue(shadowOf(imm(recreated.get())).isSoftInputVisible());
+        recreated.pause().stop().destroy();
+    }
+
+    @Test
+    public void aWindowWhoseViewsKeepTheirWidthAsItsFrameTurnsFollowsTheFrameAfterAMoment() {
+        SwapTestActivity activity = start(0);
+        Rect frame = new Rect(0, 0, 411, 914);
+        activity.editText.setWindowFrameForTest(frame);
+        activity.editText.requestFocus();
+        show(activity, insets(KEYBOARD));
+        int open = bottomOf(activity.editText);
+
+        activity.editText.setWindowFrameForTest(new Rect(0, 0, frame.height(), frame.width()));
+        activity.editText.setWindowInsetsForTest(insets(0));
+        settleFor(100);
+        assertEquals(open, bottomOf(activity.editText));
+        settle();
+
+        assertEquals(windowHeight(activity) - NAVIGATION_BAR, bottomOf(activity.editText));
     }
 
     @Test

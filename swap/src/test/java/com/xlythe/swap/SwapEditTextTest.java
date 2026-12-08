@@ -1111,6 +1111,19 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void onlyThePartOfTheWindowBelowTheNavigationBarsTopIsBehindIt() {
+        // A 1280 px window drawn behind a navigation bar whose top is 1184 px down the screen.
+        assertEquals(1184, SwapEditText.idleBottom(1184, 0, 0, 1280));
+        // The same window panned up 443 px for the keyboard.
+        assertEquals(1184, SwapEditText.idleBottom(1184, -443, -443, 1280));
+        // A window below the status bar that ends at the bar's top.
+        assertEquals(1134, SwapEditText.idleBottom(1184, 50, 0, 1134));
+        // With the bar along a side of the screen, or no bar, the display's whole height is left.
+        assertEquals(720, SwapEditText.idleBottom(720, 0, 0, 720));
+        assertEquals(1280, SwapEditText.idleBottom(1280, 0, 0, 1280));
+    }
+
+    @Test
     public void theContainerFillsTheGapBetweenTheLayoutAndTheTarget() {
         assertEquals(837, SwapEditText.spacerHeight(1737, 900));
         assertEquals(0, SwapEditText.spacerHeight(900, 900));

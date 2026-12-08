@@ -15,6 +15,7 @@ import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -755,7 +756,7 @@ public class SwapEditText extends AppCompatEditText {
 
         WindowInsetsCompat insets = getWindowInsets();
         int bottom = getContainerBottom(container, root, rootHeight);
-        int idle = rootHeight - getNavigationBarHeight(insets);
+        int idle = getIdleBottom(insets, rootHeight);
         int keyboardTop = getKeyboardTop(insets, rootHeight, idle);
         if (mKeyboardAnimations > 0 && mKeyboardHeightBeforeAnimation > 0
                 && mKeyboardHeightBeforeAnimation == getKeyboardHeight()) {
@@ -1008,7 +1009,7 @@ public class SwapEditText extends AppCompatEditText {
         int rootHeight = getRootView().getHeight();
         if (rootHeight == 0) return 0;
         WindowInsetsCompat insets = getSettledInsets();
-        int idle = rootHeight - getNavigationBarHeight(insets);
+        int idle = getIdleBottom(insets, rootHeight);
         return idle - getKeyboardTop(insets, rootHeight, idle);
     }
 
@@ -1075,6 +1076,49 @@ public class SwapEditText extends AppCompatEditText {
     private static int getNavigationBarHeight(@Nullable WindowInsetsCompat insets) {
         if (insets == null) return 0;
         return insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+    }
+
+    /**
+     * Returns where the window's content ends when the keyboard is closed: the root view's height
+     * less the part of it behind a navigation bar along the bottom of the screen.
+     */
+    private int getIdleBottom(@Nullable WindowInsetsCompat insets, int rootHeight) {
+        if (insets != null || Build.VERSION.SDK_INT >= 23) {
+            return rootHeight - getNavigationBarHeight(insets);
+        }
+        // Before Android 6 a window's insets can't be read, but the display's size leaves out a
+        // navigation bar along the bottom of the screen, so any of the window below that is behind
+        // the bar. A bar along a side, or none, leaves the display's full height. Display#getSize is
+        // deprecated from Android 11, in favour of window metrics that don't exist before then.
+        View root = getRootView();
+        Display display = ViewCompat.getDisplay(root);
+        if (display == null) return rootHeight;
+        if (Build.VERSION.SDK_INT >= 16
+                && (root.getWindowSystemUiVisibility() & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0) {
+            return rootHeight;
+        }
+        Point size = new Point();
+        display.getSize(size);
+        int[] location = new int[2];
+        root.getLocationOnScreen(location);
+        int screenY = location[1];
+        root.getLocationInWindow(location);
+        return idleBottom(size.y, screenY, location[1], rootHeight);
+    }
+
+    /**
+     * Returns where the window's content ends above a navigation bar along the bottom of the screen.
+     *
+     * @param barTop      the navigation bar's top edge on the screen, or the screen's bottom edge
+     * @param rootScreenY the root view's top on the screen
+     * @param rootWindowY the root view's top in the window
+     * @param rootHeight  the root view's height
+     */
+    @VisibleForTesting
+    static int idleBottom(int barTop, int rootScreenY, int rootWindowY, int rootHeight) {
+        // A panned window is drawn higher than it's laid out, and both of the root view's locations
+        // include the pan, so their difference is where the window's top is on the screen.
+        return Math.max(0, Math.min(rootHeight, barTop - (rootScreenY - rootWindowY)));
     }
 
     /**

@@ -40,9 +40,7 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
 
 import java.lang.ref.WeakReference;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * An EditText that shares the space below it with the keyboard. {@link #showFragment} opens a panel
@@ -56,18 +54,12 @@ import java.util.Map;
  * keyboard is never counted twice, whether or not the app draws edge to edge.
  *
  * <p>A panel opened while the keyboard is closed takes the keyboard's last height on this display
- * in this orientation, or a typical keyboard's. A panel is never shorter than 200dp, so a short
- * keyboard, such as a voice input bar, can't make one too small to use, and never taller than 60%
- * of the window, so a short window keeps room for the views above it.
+ * in this orientation, even from an earlier run of the app, or a typical keyboard's. A panel is
+ * never shorter than 200dp, so a short keyboard, such as a voice input bar, can't make one too
+ * small to use, and never taller than 60% of the window, so a short window keeps room for the views
+ * above it.
  */
 public class SwapEditText extends AppCompatEditText {
-    /**
-     * The keyboard's height above the navigation bar, by display size, from the last time it was
-     * open on a display that size. The display's size changes with its orientation and when a
-     * foldable folds, as the keyboard's height does, but not when a split screen is resized.
-     */
-    private static final Map<Point, Integer> sKeyboardHeights = new HashMap<>();
-
     /** How many frames in a row may be laid out again to resize the container before one is drawn. */
     private static final int MAX_ADJUSTMENTS = 2;
 
@@ -371,6 +363,7 @@ public class SwapEditText extends AppCompatEditText {
         }
         getViewTreeObserver().addOnPreDrawListener(mPreDrawListener);
         mContext.getOnBackPressedDispatcher().addCallback(mContext, mBackCallback);
+        KeyboardHeights.preload(this);
         if (mAttachView != null && !mPanelOpen
                 && mContext.getSupportFragmentManager().findFragmentById(mAttachView.getId()) != null) {
             // The activity was recreated with a panel open, by a rotation or a fold, and its fragment
@@ -680,12 +673,6 @@ public class SwapEditText extends AppCompatEditText {
         return super.requestFocus(direction, previouslyFocusedRect);
     }
 
-    /** Forgets the keyboard heights remembered by display size. */
-    @VisibleForTesting
-    static void forgetKeyboardHeights() {
-        sKeyboardHeights.clear();
-    }
-
     /** Uses {@code insets} in place of the window's, or the window's again if null. */
     @VisibleForTesting
     void setWindowInsetsForTest(@Nullable WindowInsetsCompat insets) {
@@ -832,7 +819,7 @@ public class SwapEditText extends AppCompatEditText {
                 // A shorter keyboard says nothing about the room a panel needs. A window without the
                 // focus doesn't have the keyboard, and may be told of one left from before the
                 // activity was recreated.
-                sKeyboardHeights.put(getDisplaySize(), keyboard);
+                KeyboardHeights.put(this, getDisplaySize(), keyboard);
             }
             if (mPanelOpen && mKeyboardLeaving && keyboard > mPanelHeight) {
                 // The panel opened before the keyboard it replaced had shown, so it didn't know the
@@ -1009,7 +996,12 @@ public class SwapEditText extends AppCompatEditText {
         } else {
             height = Math.min(typical, (int) (windowHeight * TYPICAL_PANEL_FRACTION));
         }
-        return Math.min(Math.max(height, min), (int) (windowHeight * MAX_PANEL_FRACTION));
+        return Math.min(Math.max(height, min), maxPanelHeight(windowHeight));
+    }
+
+    /** Returns a panel's greatest height in a window {@code windowHeight} pixels tall. */
+    private static int maxPanelHeight(int windowHeight) {
+        return (int) (windowHeight * MAX_PANEL_FRACTION);
     }
 
     /**
@@ -1069,10 +1061,11 @@ public class SwapEditText extends AppCompatEditText {
 
     /** Returns the height for a panel opening now, given the keyboard's height if it's open, or 0. */
     private int getPanelHeight(int keyboard) {
-        Integer remembered = sKeyboardHeights.get(getDisplaySize());
-        return panelHeight(keyboard, remembered != null ? remembered : 0,
-                getResources().getDimensionPixelSize(R.dimen.keyboard_height),
-                dp(MIN_PANEL_HEIGHT_DP), getRootView().getHeight());
+        int min = dp(MIN_PANEL_HEIGHT_DP);
+        int windowHeight = getRootView().getHeight();
+        int remembered = KeyboardHeights.get(this, getDisplaySize(), min, maxPanelHeight(windowHeight));
+        return panelHeight(keyboard, remembered,
+                getResources().getDimensionPixelSize(R.dimen.keyboard_height), min, windowHeight);
     }
 
     /** Returns true if a hardware keyboard is attached and open. */

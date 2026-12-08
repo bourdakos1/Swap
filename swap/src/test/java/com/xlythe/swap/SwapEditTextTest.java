@@ -660,6 +660,118 @@ public class SwapEditTextTest {
     }
 
     @Test
+    public void aKeyboardShownAfterAQuickPanelAndThenClosedLeavesThePanelForTheNextOne() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(KEYBOARD));
+        show(activity, insets(0));
+        activity.editText.clearFocus();
+        settle();
+        int held = windowHeight(activity) - KEYBOARD;
+
+        // The field, a panel and the field again, all before the keyboard has opened.
+        activity.editText.requestFocus();
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settleFor(30);
+        activity.editText.requestFocus();
+        settleFor(30);
+        // Android opens the keyboard for the first tap, closes it for the panel, and opens it again
+        // for the second tap.
+        for (int keyboard : new int[] {KEYBOARD, 0}) {
+            activity.editText.setWindowInsetsForTest(insets(keyboard));
+            settleFor(30);
+            assertTrue(activity.editText.getFragmentVisibility());
+            assertEquals(held, bottomOf(activity.editText));
+        }
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertEquals(held, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void aQuickPanelTakesTheHeightOfAKeyboardThatShowsAfterIt() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(0));
+        activity.editText.clearFocus();
+        settle();
+        int held = windowHeight(activity) - KEYBOARD;
+
+        // No keyboard has opened yet, so the panel takes the typical height, which is shorter than
+        // this keyboard.
+        activity.editText.requestFocus();
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settleFor(30);
+        assertTrue(bottomOf(activity.editText) > held);
+        activity.editText.requestFocus();
+        settleFor(30);
+        for (int keyboard : new int[] {KEYBOARD, 0}) {
+            activity.editText.setWindowInsetsForTest(insets(keyboard));
+            settleFor(30);
+            assertTrue(activity.editText.getFragmentVisibility());
+            assertEquals(held, bottomOf(activity.editText));
+        }
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertEquals(held, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void aKeyboardThatStaysOpenThroughAQuickPanelClosesItAfterAMoment() {
+        SwapTestActivity activity = start(0);
+        show(activity, insets(KEYBOARD));
+        show(activity, insets(0));
+        activity.editText.clearFocus();
+        settle();
+        int held = windowHeight(activity) - KEYBOARD;
+
+        activity.editText.requestFocus();
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settleFor(30);
+        activity.editText.requestFocus();
+        settleFor(30);
+        // Android opens the keyboard and keeps it open for the second tap.
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settleFor(30);
+        assertTrue(activity.editText.getFragmentVisibility());
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertEquals(held, bottomOf(activity.editText));
+    }
+
+    @Test
+    public void withAHardwareKeyboardTheWaitForTheKeyboardStartsWhenTheOneAPanelReplacedHasGone() {
+        SwapTestActivity activity = start(0);
+        attachHardwareKeyboard(activity);
+        show(activity, insets(KEYBOARD));
+        show(activity, insets(0));
+        activity.editText.clearFocus();
+        settle();
+        int held = windowHeight(activity) - KEYBOARD;
+
+        activity.editText.requestFocus();
+        activity.editText.showFragment(new SwapTestActivity.PanelFragment());
+        settleFor(30);
+        activity.editText.requestFocus();
+        settleFor(300);
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settleFor(100);
+        activity.editText.setWindowInsetsForTest(insets(0));
+        // Past the wait from the field's request, but not from when the old keyboard went.
+        settleFor(300);
+        assertTrue(activity.editText.getFragmentVisibility());
+        assertEquals(held, bottomOf(activity.editText));
+        activity.editText.setWindowInsetsForTest(insets(KEYBOARD));
+        settle();
+
+        assertFalse(activity.editText.getFragmentVisibility());
+        assertEquals(held, bottomOf(activity.editText));
+    }
+
+    @Test
     public void aTapOnTheFieldBeforeAPanelsClickRunsKeepsTheKeyboard() {
         SwapTestActivity activity = start(0);
         activity.editText.requestFocus();

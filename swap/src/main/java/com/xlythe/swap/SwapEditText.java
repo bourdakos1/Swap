@@ -151,6 +151,22 @@ public class SwapEditText extends AppCompatEditText {
     /** Counts the times the field has asked for the keyboard over a panel, so late answers are ignored. */
     private int mKeyboardRequests;
 
+    /**
+     * True from when a panel opens in place of a keyboard that's open or on its way until that
+     * keyboard has gone. Until then an open keyboard may be that one, not the one the field asks for
+     * over the panel, so it doesn't close the panel.
+     */
+    private boolean mKeyboardLeaving;
+
+    /** True once the keyboard that's leaving has been seen. See {@link #mKeyboardLeaving}. */
+    private boolean mLeavingKeyboardSeen;
+
+    /**
+     * When the field last asked for the keyboard with no panel open, in uptime milliseconds, or 0
+     * once the keyboard has been seen.
+     */
+    private long mKeyboardAskedAt;
+
     /** True if the keyboard was open along the bottom of the window when the field was last drawn. */
     private boolean mKeyboardShown;
 
@@ -235,9 +251,19 @@ public class SwapEditText extends AppCompatEditText {
      * keyboard, which covers none of it, has opened.
      */
     private final Runnable mClosePanelUnderKeyboard = () -> {
-        if (mPanelOpen && mWaitingForKeyboard && (getKeyboardHeight() > 0 || isKeyboardFloating())) {
+        if (mPanelOpen && mWaitingForKeyboard && !mKeyboardLeaving
+                && (getKeyboardHeight() > 0 || isKeyboardFloating())) {
             hideFragment();
         }
+    };
+
+    /**
+     * Stops waiting to see the keyboard a panel replaced go, as when Android shows the keyboard the
+     * field asks for without closing that one first.
+     */
+    private final Runnable mForgetLeavingKeyboard = () -> {
+        mKeyboardLeaving = false;
+        update();
     };
 
     /**
@@ -331,6 +357,7 @@ public class SwapEditText extends AppCompatEditText {
         removeCallbacks(mClosePanelUnderKeyboard);
         removeCallbacks(mClosePanelWithoutKeyboard);
         removeCallbacks(mTapQueued);
+        removeCallbacks(mForgetLeavingKeyboard);
         removeCallbacks(mStopKeyboardReturning);
         removeCallbacks(mUpdate);
         mTappedSinceQueued = false;
@@ -458,6 +485,12 @@ public class SwapEditText extends AppCompatEditText {
         mPanelOpen = true;
         mBackCallback.setEnabled(true);
         stopWaitingForKeyboard();
+        // A keyboard that's open, or that the field asked for a moment ago, is sent away now.
+        // Android may still show it first, even after the field has asked for the keyboard again.
+        mKeyboardLeaving = isKeyboardSeen() || (mKeyboardAskedAt != 0
+                && SystemClock.uptimeMillis() - mKeyboardAskedAt < KEYBOARD_WAIT_MS);
+        mLeavingKeyboardSeen = false;
+        removeCallbacks(mForgetLeavingKeyboard);
         clearFocus();
 
         mPendingPanel = fragment;
@@ -483,6 +516,7 @@ public class SwapEditText extends AppCompatEditText {
         }
         InputMethodManager imm = (InputMethodManager) mContext.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (!mPanelOpen) {
+            mKeyboardAskedAt = SystemClock.uptimeMillis();
             imm.showSoftInput(this, 0);
             return;
         }
@@ -495,6 +529,10 @@ public class SwapEditText extends AppCompatEditText {
         mKeyboardRequests++;
         if (Build.VERSION.SDK_INT < 30 || hasHardwareKeyboard()) {
             waitForKeyboard();
+        }
+        if (mKeyboardLeaving) {
+            removeCallbacks(mForgetLeavingKeyboard);
+            postDelayed(mForgetLeavingKeyboard, KEYBOARD_WAIT_MS);
         }
         imm.showSoftInput(this, 0, new ShowKeyboardResult(this));
     }
@@ -707,6 +745,24 @@ public class SwapEditText extends AppCompatEditText {
             }
         }
 
+        boolean seen = keyboardTop < idle || mKeyboardAnimations > 0 || isKeyboardFloating();
+        if (seen) {
+            mKeyboardAskedAt = 0;
+        }
+        if (mKeyboardLeaving) {
+            if (seen) {
+                mLeavingKeyboardSeen = true;
+            } else if (mLeavingKeyboardSeen) {
+                // The keyboard the panel replaced has gone. The one the field asked for since
+                // couldn't start before then, so the wait for it starts over.
+                mKeyboardLeaving = false;
+                removeCallbacks(mForgetLeavingKeyboard);
+                if (mWaitingForKeyboard && (Build.VERSION.SDK_INT < 30 || hasHardwareKeyboard())) {
+                    waitForKeyboard();
+                }
+            }
+        }
+
         if (keyboardTop < idle && mKeyboardAnimations == 0) {
             // The keyboard is open, and not partway through opening or closing.
             int keyboard = idle - keyboardTop;
@@ -715,6 +771,12 @@ public class SwapEditText extends AppCompatEditText {
                 // focus doesn't have the keyboard, and may be told of one left from before the
                 // activity was recreated.
                 sKeyboardHeights.put(getDisplaySize(), keyboard);
+            }
+            if (mPanelOpen && mKeyboardLeaving && keyboard > mPanelHeight) {
+                // The panel opened before the keyboard it replaced had shown, so it didn't know the
+                // keyboard's height. It takes it now, so the field doesn't follow that keyboard up
+                // and back down.
+                mPanelHeight = getPanelHeight(keyboard);
             }
             if (mPanelOpen && mWaitingForKeyboard) {
                 if (mTestInsets != null || Build.VERSION.SDK_INT >= 30) {
@@ -921,6 +983,11 @@ public class SwapEditText extends AppCompatEditText {
         return insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())
                 && insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
                         <= getNavigationBarHeight(insets);
+    }
+
+    /** Returns true if the keyboard is open, opening or closing, docked or floating. */
+    private boolean isKeyboardSeen() {
+        return getKeyboardHeight() > 0 || mKeyboardAnimations > 0 || isKeyboardFloating();
     }
 
     /** Returns the height for a panel opening now, given the keyboard's height if it's open, or 0. */

@@ -9,7 +9,7 @@ Where to Download
 -----------------
 ```groovy
 dependencies {
-  implementation 'com.xlythe:swap:1.1'
+  implementation 'com.xlythe:swap:1.2'
 }
 ```
 
@@ -17,7 +17,7 @@ Usage
 -----
 The key components are:
 - SwapEditText: Loads the fragments
-- FrameLayout: An empty layout for holding the fragments (Anchored at the bottom for expected results)
+- FrameLayout: An empty layout for holding the fragments, at the bottom of the layout
 - Lastly, any buttons or views to trigger the switching of fragments
 
 ```xml
@@ -39,6 +39,8 @@ The key components are:
 ```
 
 Most of the work for the keyboard is done for you. When tapping on the EditText the default keyboard is launched. You can swap out the default keyboard for any fragment of your choosing using showFragment(Fragment fragment). The library does all the measuring to match the fragment size to the size of the keyboard, enabling smooth transitioning.
+
+The library sizes the container so the views above it stay clear of the keyboard, the fragment and the navigation bar, so the layout doesn't need to pad its bottom for them. This works whether or not the activity draws edge to edge. Back closes an open fragment.
 ```java
 public class MainActivity extends AppCompatActivity {
     SwapEditText mEditText;
@@ -58,17 +60,6 @@ public class MainActivity extends AppCompatActivity {
                 mEditText.showFragment(DummyFragment.newInstance())
             }
         });
-        
-    }
-
-    // Override onBackPressed in order to hide the keyboard when tapping back instead of closing the activity
-    @Override
-    public void onBackPressed() {
-        if (mEditText.getFragmentVisibility()) {
-            mEditText.hideKeyboard();
-        } else {
-            super.onBackPressed();
-        }
     }
 }
 ```

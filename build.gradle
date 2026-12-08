@@ -2,25 +2,49 @@
 
 buildscript {
     repositories {
-        mavenCentral()
-        google()
+        google {
+            // Google's own artifacts, asked of Google alone, so a rate-limited Maven Central never
+            // fails a lookup for something it doesn't have.
+            content {
+                includeGroupByRegex 'androidx\\..*'
+                includeGroupByRegex 'com\\.android(\\..*)?'
+                includeGroupByRegex 'com\\.google(\\..*)?'
+            }
+        }
+        mavenCentral {
+            content {
+                excludeGroupByRegex 'androidx\\..*'
+                excludeGroupByRegex 'com\\.android(\\..*)?'
+            }
+        }
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:7.2.2'
-        classpath 'com.github.dcendents:android-maven-gradle-plugin:1.4.1'
+        classpath 'com.android.tools.build:gradle:9.3.1'
 
         // NOTE: Do not place your application dependencies here; they belong
         // in the individual module build.gradle files
     }
 }
 
-allprojects {
-    repositories {
-        mavenCentral()
-        google()
-    }
+plugins {
+    // Uploads releases to Maven Central through the Central Portal.
+    id 'com.gradleup.nmcp' version '1.5.0' apply false
 }
 
-task clean(type: Delete) {
-    delete rootProject.buildDir
+allprojects {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex 'androidx\\..*'
+                includeGroupByRegex 'com\\.android(\\..*)?'
+                includeGroupByRegex 'com\\.google(\\..*)?'
+            }
+        }
+        mavenCentral {
+            content {
+                excludeGroupByRegex 'androidx\\..*'
+                excludeGroupByRegex 'com\\.android(\\..*)?'
+            }
+        }
+    }
 }

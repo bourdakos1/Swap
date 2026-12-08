@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A keyboard of any height, docked or floating, for checking the demo on emulators. -->
+        <service
+            android:name="com.xlythe.demo.SizedKeyboard"
+            android:label="Sized keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/sized_keyboard" />
+        </service>
+    </application>
+</manifest>
